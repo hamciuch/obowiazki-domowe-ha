@@ -1,0 +1,35 @@
+# Tworzy wydanie na GitHubie, gdy w manifest.json pojawi się nowy numer wersji.
+# HACS pokazuje wtedy numer wersji zamiast skrótu commita.
+name: Wydanie
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Utwórz wydanie, jeśli jeszcze go nie ma
+        run: |
+          set -euo pipefail
+          get() { gh api -H "Accept: application/vnd.github.raw" "repos/$GH_REPO/contents/$1?ref=$SHA"; }
+          version=$(get custom_components/obowiazki_domowe/manifest.json | jq -er .version)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo "Wydanie $version już istnieje."
+            exit 0
+          fi
+          get CHANGELOG.md > changelog.md
+          awk -v v="## $version" '$0 == v { on = 1; next } /^## / { on = 0 } on' changelog.md > notes.md
+          gh release create "$version" --target "$SHA" --title "$version" --notes-file notes.md
