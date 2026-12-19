@@ -16,10 +16,14 @@ from .manager import ChoresError, ChoresManager
 def async_register_services(hass: HomeAssistant) -> None:
     """Zarejestruj akcje."""
 
-    def resolve(call: ServiceCall) -> tuple[ChoresManager, str]:
+    def loaded() -> ChoresManager:
         manager: ChoresManager | None = hass.data.get(DOMAIN)
         if manager is None:
             raise ChoresError("Integracja jest wyłączona.")
+        return manager
+
+    def resolve(call: ServiceCall) -> tuple[ChoresManager, str]:
+        manager = loaded()
         return manager, manager.find("children", call.data["child"])
 
     async def add_points(call: ServiceCall) -> None:
@@ -27,9 +31,10 @@ def async_register_services(hass: HomeAssistant) -> None:
         manager.adjust_points(child_id, call.data["points"], call.data["reason"])
 
     async def complete_chore(call: ServiceCall) -> None:
-        manager, child_id = resolve(call)
+        manager = loaded()
+        child_ids = [manager.find("children", name) for name in call.data["child"]]
         chore_id = manager.find("chores", call.data["chore"])
-        manager.claim(child_id, chore_id, approve=call.data["approve"])
+        manager.claim(child_ids, chore_id, approve=call.data["approve"])
 
     async def pay_money(call: ServiceCall) -> None:
         manager, child_id = resolve(call)
@@ -53,6 +58,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         (
             complete_chore,
             {
+                vol.Required("child"): vol.All(cv.ensure_list, [cv.string]),
                 vol.Required("chore"): cv.string,
                 vol.Optional("approve", default=False): cv.boolean,
             },

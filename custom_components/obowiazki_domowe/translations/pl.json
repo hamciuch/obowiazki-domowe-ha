@@ -30,7 +30,7 @@
       "name": "Zgłoś wykonanie zadania",
       "description": "Oznacza dzisiejsze zadanie jako wykonane.",
       "fields": {
-        "child": { "name": "Dziecko", "description": "Imię dziecka wpisane w panelu." },
+        "child": { "name": "Dzieci", "description": "Imiona wpisane w panelu. Kilka imion oznacza, że dzieci robiły zadanie razem i każde dostaje 75% punktów." },
         "chore": { "name": "Zadanie", "description": "Nazwa zadania wpisana w panelu." },
         "approve": { "name": "Od razu zatwierdź", "description": "Przyznaje punkty bez decyzji rodzica." }
       }

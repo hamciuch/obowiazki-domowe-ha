@@ -30,7 +30,7 @@
       "name": "Report a chore as done",
       "description": "Marks one of today's chores as done.",
       "fields": {
-        "child": { "name": "Child", "description": "The child's name as entered in the panel." },
+        "child": { "name": "Children", "description": "Names as entered in the panel. Several names mean the children did the chore together and each gets 75% of the points." },
         "chore": { "name": "Chore", "description": "The chore's name as entered in the panel." },
         "approve": { "name": "Approve right away", "description": "Awards the points without a parent's review." }
       }

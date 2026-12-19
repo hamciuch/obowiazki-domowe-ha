@@ -63,10 +63,18 @@ const CSS = `
   .muted { color: var(--secondary-text-color); font-size: 14px; }
   .balances { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 12px; align-items: baseline; }
   .balances .big { font-size: 34px; font-weight: 600; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+  .stat { padding: 12px 6px; border-radius: 10px; background: var(--primary-background-color); text-align: center; }
+  .stat b { display: block; font-size: 22px; font-weight: 600; overflow-wrap: anywhere; }
   .item { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--divider-color); }
   .card.item { flex-wrap: wrap; padding: 12px 16px; }
   .card.item .grow { flex-basis: 180px; }
   .card.item .actions { margin-left: auto; }
+  .joint { flex-wrap: wrap; }
+  .joint .picks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+  .joint .picks .primary { margin-left: auto; }
+  .chip[aria-pressed=true] { border-color: var(--primary-color); box-shadow: inset 0 0 0 1px var(--primary-color); }
+  .chip[aria-pressed=true]::before { content: "✓ "; }
   .emoji { flex: none; width: 34px; font-size: 26px; text-align: center; }
   .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .done .name { text-decoration: line-through; color: var(--secondary-text-color); }
@@ -106,6 +114,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
     this._dialogs = h("div");
     this.shadowRoot.append(h("style", {}, CSS), this._view, this._dialogs);
     this._tab = "today";
+    this._picked = new Map();
   }
 
   set hass(hass) {
@@ -206,7 +215,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
       this._view.replaceChildren(header, h("main", {}, h("p", { class: "muted" }, "Wczytuję…")));
       return;
     }
-    const tabs = { today: ["Dzisiaj", this._today] };
+    const tabs = { today: ["Dzisiaj", this._today], balances: ["Punkty i salda", this._balances] };
     if (state.is_admin) {
       const waiting = state.claims.length + state.redemptions.length;
       tabs.review = ["Do zatwierdzenia", this._review, waiting];
@@ -257,11 +266,170 @@ class ObowiazkiDomowePanel extends HTMLElement {
         ? this._empty("Zacznij od dodania dziecka.", "Dodaj dziecko", () => this._editChild())
         : this._empty("Rodzic nie dodał jeszcze żadnego dziecka.");
     }
-    return h("div", { class: "columns" }, children.map((child) => this._childCard(child)));
+    const { joint } = this._state;
+    return h(
+      "div",
+      {},
+      joint.length
+        ? h(
+            "section",
+            { class: "card", style: "margin-bottom:16px" },
+            h("h2", { style: "margin-bottom:12px" }, "👥 Wspólne zadania"),
+            joint.map((item) => this._jointRow(item)),
+          )
+        : null,
+      h("div", { class: "columns" }, children.map((child) => this._childCard(child))),
+    );
+  }
+
+  _balances() {
+    const { children, redemptions, log } = this._state;
+    if (!children.length) return this._empty("Nie ma jeszcze żadnego dziecka.");
+    const stat = (value, label) => h("div", { class: "stat" }, h("b", {}, value), h("span", { class: "muted" }, label));
+    return h(
+      "div",
+      { class: "columns" },
+      children.map((child) => {
+        const reserved = redemptions.filter((r) => r.child_id === child.id).reduce((sum, r) => sum + r.cost, 0);
+        const changes = log.filter((e) => e.child_id === child.id && (e.points || e.money || e.minutes)).slice(0, 5);
+        return h(
+          "section",
+          { class: "card" },
+          h("h2", {}, `${child.emoji || "🙂"} ${child.name}`),
+          h(
+            "div",
+            { class: "stats" },
+            stat(String(child.points), "punkty"),
+            stat(this._money(child.money), "kieszonkowe"),
+            stat(`${child.screen_minutes} min`, "czas ekranu"),
+          ),
+          reserved ? h("p", { class: "muted" }, `Na nagrody czekające na rodzica zarezerwowano ${reserved} pkt.`) : null,
+          changes.length ? h("h3", {}, "Ostatnie zmiany") : null,
+          changes.map((e) =>
+            h(
+              "div",
+              { class: "item" },
+              h("div", { class: "grow" }, e.text, h("div", { class: "muted" }, LOG_LABELS[e.kind] || e.kind)),
+              this._change(e),
+            ),
+          ),
+        );
+      }),
+    );
+  }
+
+  _change(e) {
+    const signed = (value, text) => h("div", { class: value > 0 ? "plus" : "minus" }, `${value > 0 ? "+" : "−"}${text}`);
+    return h(
+      "div",
+      {},
+      e.points ? signed(e.points, `${Math.abs(e.points)} pkt`) : null,
+      e.money ? signed(e.money, this._money(Math.abs(e.money))) : null,
+      e.minutes ? signed(e.minutes, `${Math.abs(e.minutes)} min`) : null,
+    );
+  }
+
+  _names(names) {
+    return new Intl.ListFormat("pl", { type: "conjunction" }).format(names);
+  }
+
+  // Jedno zadanie dla kilkorga dzieci: najpierw wybór, kto je zrobił.
+  _jointRow(item) {
+    const children = this._state.children;
+    const done = item.done_by.map((id) => item.children.find((c) => c.id === id)?.name).filter(Boolean);
+    const head = (details) => [
+      h("span", { class: "emoji" }, item.status === "approved" ? "✅" : item.emoji || "🧹"),
+      h("div", { class: "grow" }, h("div", { class: "name" }, item.name), h("div", { class: "muted" }, details.join(" · "))),
+    ];
+    if (item.status !== "todo") {
+      this._picked.delete(item.chore_id);
+      const mine = item.done_by.find((id) => children.some((c) => c.id === id));
+      return h(
+        "div",
+        { class: `item ${item.status === "approved" ? "done" : ""}` },
+        head([
+          done.length > 1 ? `Razem: ${this._names(done)}` : done[0],
+          `${done.length > 1 ? "po " : ""}+${item.points} pkt`,
+          STATUS[item.status],
+        ]),
+        item.status === "pending" && mine
+          ? h(
+              "button",
+              { class: "btn", onclick: this._action("unclaim", { child_id: mine, chore_id: item.chore_id }) },
+              "Cofnij",
+            )
+          : null,
+      );
+    }
+
+    const all = item.children.map((c) => c.id);
+    // Dziecko na własnym koncie zgłasza siebie, ewentualnie razem z innymi.
+    const self = this._state.linked && children.length === 1 ? children[0].id : null;
+    const picked = new Set([...(this._picked.get(item.chore_id) || [])].filter((id) => all.includes(id)));
+    if (self) picked.add(self);
+    this._picked.set(item.chore_id, picked);
+
+    const summary = h("span", { class: "muted", "aria-live": "polite" });
+    const save = h(
+      "button",
+      {
+        class: "btn primary",
+        onclick: (event) =>
+          this._action("claim", { child_ids: all.filter((id) => picked.has(id)), chore_id: item.chore_id })(event),
+      },
+      "Zrobione!",
+    );
+    const chips = item.children.map((c) =>
+      h(
+        "button",
+        {
+          class: "btn chip",
+          disabled: c.id === self,
+          onclick: () => {
+            if (!picked.delete(c.id)) picked.add(c.id);
+            refresh();
+          },
+        },
+        c.name,
+      ),
+    );
+    const together = h(
+      "button",
+      {
+        class: "btn chip",
+        onclick: () => {
+          const everyone = picked.size === all.length;
+          for (const id of all) everyone && id !== self ? picked.delete(id) : picked.add(id);
+          refresh();
+        },
+      },
+      all.length > 2 ? "Wszyscy razem" : "Razem",
+    );
+    const refresh = () => {
+      chips.forEach((chip, index) => chip.setAttribute("aria-pressed", String(picked.has(all[index]))));
+      together.setAttribute("aria-pressed", String(picked.size === all.length));
+      save.disabled = !picked.size;
+      if (!picked.size) summary.textContent = "Kto to zrobił?";
+      else summary.textContent = picked.size > 1 ? `Każde dostanie ${item.together_points} pkt` : `+${item.points} pkt`;
+    };
+    refresh();
+    return h(
+      "div",
+      { class: "item joint" },
+      head(
+        [
+          `+${item.points} pkt, razem po ${item.together_points} pkt`,
+          item.penalty && `−${item.penalty} pkt dla każdego, jeśli nikt nie zrobi`,
+          item.due_date && `do ${this._date(item.due_date)}`,
+        ].filter(Boolean),
+      ),
+      h("div", { class: "picks" }, chips, together, summary, save),
+    );
   }
 
   _childCard(child) {
     const requests = this._state.redemptions.filter((r) => r.child_id === child.id);
+    const own = child.today.filter((item) => !item.joint);
     return h(
       "section",
       { class: "card" },
@@ -274,9 +442,9 @@ class ObowiazkiDomowePanel extends HTMLElement {
         h("span", {}, `📱 ${child.screen_minutes} min`),
       ),
       h("h3", {}, "Zadania"),
-      child.today.length
-        ? child.today.map((item) => this._choreRow(child, item))
-        : h("p", { class: "muted" }, "Na dziś nie ma zadań."),
+      own.length
+        ? own.map((item) => this._choreRow(child, item))
+        : h("p", { class: "muted" }, child.today.length ? "Na dziś są tylko zadania wspólne." : "Na dziś nie ma zadań."),
       this._state.rewards.length ? h("h3", {}, "Nagrody") : null,
       requests.map((request) =>
         h(
@@ -300,13 +468,11 @@ class ObowiazkiDomowePanel extends HTMLElement {
     const details = [`+${item.points} pkt`];
     if (item.status === "todo") {
       if (item.penalty) details.push(`−${item.penalty} pkt, jeśli nie zrobisz`);
-      if (item.shared) details.push("wspólne");
       if (item.due_date) details.push(`do ${this._date(item.due_date)}`);
-    } else if (item.status === "taken") details.push(`Robi to ${item.taken_by}`);
-    else details.push(STATUS[item.status]);
+    } else details.push(STATUS[item.status]);
     let button = null;
     if (item.status === "todo")
-      button = h("button", { class: "btn primary", onclick: this._action("claim", ids) }, "Zrobione!");
+      button = h("button", { class: "btn primary", onclick: this._action("claim", { child_ids: [child.id], chore_id: item.chore_id }) }, "Zrobione!");
     if (item.status === "pending")
       button = h("button", { class: "btn", onclick: this._action("unclaim", ids) }, "Cofnij");
     return h(
@@ -360,7 +526,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
         h(
           "div",
           { class: "grow" },
-          h("div", {}, `${this._child(entry.child_id).name}: ${entry.name}`),
+          h("div", {}, `${this._names((entry.child_ids || [entry.child_id]).map((id) => this._child(id).name))}: ${entry.name}`),
           h("div", { class: "muted" }, detail),
         ),
         h(
@@ -373,7 +539,13 @@ class ObowiazkiDomowePanel extends HTMLElement {
     return [
       claims.length ? h("h3", {}, "Wykonane zadania") : null,
       claims.map((c) =>
-        row("review_chore", c.key, c, `+${c.points} pkt · zgłoszone ${this._date(c.date)}`, "Do poprawki"),
+        row(
+          "review_chore",
+          c.key,
+          c,
+          `${c.child_ids.length > 1 ? "razem, po " : ""}+${c.points} pkt · zgłoszone ${this._date(c.date)}`,
+          "Do poprawki",
+        ),
       ),
       redemptions.length ? h("h3", {}, "Prośby o nagrody") : null,
       redemptions.map((r) =>
@@ -472,7 +644,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
             c.penalty && `−${c.penalty} pkt za niezrobienie`,
             when(c),
             c.children.map((id) => this._child(id).name).join(", ") || "nikt nie jest przypisany",
-            c.shared && "wspólne",
+            c.children.length > 1 && (c.shared ? "wspólne" : "każde osobno"),
             c.auto_approve && "bez zatwierdzania",
           ]
             .filter(Boolean)
@@ -500,7 +672,6 @@ class ObowiazkiDomowePanel extends HTMLElement {
   _history() {
     const { log } = this._state;
     if (!log.length) return this._empty("Historia jest jeszcze pusta.");
-    const signed = (value, text) => h("div", { class: value > 0 ? "plus" : "minus" }, `${value > 0 ? "+" : "−"}${text}`);
     return h(
       "div",
       { class: "card" },
@@ -518,13 +689,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
               `${LOG_LABELS[e.kind] || e.kind} · ${new Date(e.at).toLocaleString("pl-PL", { dateStyle: "short", timeStyle: "short" })}`,
             ),
           ),
-          h(
-            "div",
-            {},
-            e.points ? signed(e.points, `${Math.abs(e.points)} pkt`) : null,
-            e.money ? signed(e.money, this._money(Math.abs(e.money))) : null,
-            e.minutes ? signed(e.minutes, `${Math.abs(e.minutes)} min`) : null,
-          ),
+          this._change(e),
         ),
       ),
     );
@@ -622,10 +787,10 @@ class ObowiazkiDomowePanel extends HTMLElement {
         },
         { key: "due_date", label: "Termin (opcjonalnie)", type: "date", show: (v) => v.schedule === "once" },
         {
-          key: "shared",
-          label: "Zadanie wspólne: robi je jedno z dzieci",
+          key: "separate",
+          label: "Każde dziecko robi to zadanie osobno",
           type: "checkbox",
-          hint: "Punkty dostaje to, które zgłosi się pierwsze. Jeśli nikt go nie zrobi, punkty tracą wszystkie przypisane dzieci.",
+          hint: "Bez zaznaczenia jest to jedno wspólne zadanie. Przy zgłoszeniu wybiera się, kto je zrobił. Za robienie razem każde dziecko dostaje 75% punktów. Jeśli nikt go nie zrobi, punkty tracą wszyscy przypisani.",
           show: (v) => v.children.length > 1,
         },
         { key: "auto_approve", label: "Przyznawaj punkty bez zatwierdzania", type: "checkbox" },
@@ -639,13 +804,13 @@ class ObowiazkiDomowePanel extends HTMLElement {
         schedule: "daily",
         weekdays: [],
         due_date: null,
-        shared: false,
         auto_approve: false,
         ...chore,
+        separate: Boolean(chore && chore.children.length > 1 && !chore.shared),
       },
-      (v) => {
+      ({ separate, ...v }) => {
         if (!v.children.length) throw new Error("Wybierz przynajmniej jedno dziecko.");
-        return this._saveItem("chores", chore, { ...v, shared: v.shared && v.children.length > 1 });
+        return this._saveItem("chores", chore, { ...v, shared: !separate && v.children.length > 1 });
       },
     );
   }

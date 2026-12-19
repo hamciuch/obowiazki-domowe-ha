@@ -86,6 +86,15 @@ async def test_actions(hass, manager, kids, add_chore, hass_read_only_user):
     await call("complete_chore", chore="zmywarka", approve=True)
     await call("add_points", points=-3)
     assert manager.data["children"][kids[0]]["points"] == 7
+    add_chore(name="Pranie", children=list(kids), shared=True)
+    await hass.services.async_call(
+        DOMAIN,
+        "complete_chore",
+        {"child": ["Ala", "Olek"], "chore": "Pranie", "approve": True},
+        blocking=True,
+    )
+    assert manager.data["children"][kids[1]]["points"] == 8
+    manager.adjust_points(kids[0], -8, "")
     with pytest.raises(ServiceValidationError):
         await call("pay_money", amount=1)
     with pytest.raises(Unauthorized):
@@ -97,7 +106,7 @@ async def test_websocket_permissions(
     hass, manager, kids, add_chore, hass_ws_client, hass_read_only_access_token
 ):
     """Dziecko z własnym kontem widzi i obsługuje tylko siebie."""
-    chore = add_chore(children=list(kids))
+    chore = add_chore(children=list(kids), shared=True)
     client = await hass_ws_client(hass, hass_read_only_access_token)
 
     async def send(command, **data):
@@ -119,9 +128,10 @@ async def test_websocket_permissions(
     own = (await client.receive_json())["event"]
     assert [child["name"] for child in own["children"]] == ["Ala"]
 
-    assert (await send("claim", child_id=kids[0], chore_id=chore))["success"]
-    other = await send("claim", child_id=kids[1], chore_id=chore)
+    assert own["linked"] is True
+    other = await send("claim", child_ids=[kids[1]], chore_id=chore)
     assert other["error"]["code"] == "unauthorized"
+    assert (await send("claim", child_ids=list(kids), chore_id=chore))["success"]
     for command, data in (
         ("adjust_points", {"child_id": kids[0], "points": 100}),
         ("review_chore", {"key": next(iter(manager.data["records"])), "approve": True}),

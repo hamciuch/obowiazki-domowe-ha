@@ -34,8 +34,10 @@ def async_register_websocket(hass: HomeAssistant) -> None:
                     msg["id"], "not_loaded", "Integracja jest wyłączona."
                 )
                 return
-            if not admin and msg["child_id"] not in manager.visible_children(
-                connection.user
+            # Przy wspólnej pracy wystarczy, że jest wśród nich to dziecko.
+            involved = msg.get("child_ids") or [msg.get("child_id")]
+            if not admin and not set(involved) & set(
+                manager.visible_children(connection.user)
             ):
                 connection.send_error(
                     msg["id"], "unauthorized", "To konto nie obsługuje tego dziecka."
@@ -63,7 +65,13 @@ def async_register_websocket(hass: HomeAssistant) -> None:
 
     # Dla dzieci i wspólnego tabletu.
     command(
-        "claim", chore, lambda m, x: m.claim(x["child_id"], x["chore_id"]), admin=False
+        "claim",
+        {
+            vol.Required("child_ids"): vol.All([str], vol.Length(min=1)),
+            vol.Required("chore_id"): str,
+        },
+        lambda m, x: m.claim(x["child_ids"], x["chore_id"]),
+        admin=False,
     )
     command(
         "unclaim",
