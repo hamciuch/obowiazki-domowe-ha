@@ -85,6 +85,7 @@ async def test_actions(hass, manager, kids, add_chore, hass_read_only_user):
 
     await call("complete_chore", chore="zmywarka", approve=True)
     await call("add_points", points=-3)
+    assert manager.data["log"][-1]["by"] == "Automatyzacja"
     assert manager.data["children"][kids[0]]["points"] == 7
     add_chore(name="Pranie", children=list(kids), shared=True)
     await hass.services.async_call(
@@ -139,6 +140,10 @@ async def test_websocket_permissions(
     assert (await send("unclaim", child_id=kids[0], chore_id=chore))["success"]
     assert (await send("claim", chore_id=chore))["error"]["code"] == "unauthorized"
     assert (await send("claim", child_ids=list(kids), chore_id=chore))["success"]
+    log = (await send("history", view="done"))["result"]["rows"]
+    assert [(r["child"], r["together"]) for r in log] == [("Ala", ["Ala", "Olek"])]
+    other = await send("history", view="all", child_id=kids[1])
+    assert other["result"]["rows"] == []
     for command, data in (
         ("adjust_points", {"child_id": kids[0], "points": 100}),
         ("review_chore", {"key": next(iter(manager.data["records"])), "approve": True}),
@@ -168,6 +173,13 @@ async def test_websocket_admin(hass, manager, kids, hass_ws_client):
         {"type": f"{DOMAIN}/pay_money", "child_id": kids[0], "amount": 5}
     )
     assert "Kwota" in (await client.receive_json())["error"]["message"]
+    await client.send_json_auto_id(
+        {"type": f"{DOMAIN}/adjust_points", "child_id": kids[0], "points": 5}
+    )
+    assert (await client.receive_json())["success"]
+    await client.send_json_auto_id({"type": f"{DOMAIN}/history", "view": "all"})
+    (row,) = (await client.receive_json())["result"]["rows"]
+    assert (row["points"], row["by"]) == (5, "Mock User")
 
 
 async def test_panel_file(hass, entry, hass_client_no_auth):

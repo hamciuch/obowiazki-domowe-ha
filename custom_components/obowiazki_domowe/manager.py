@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date, timedelta
 from typing import Any
 from uuid import uuid4
@@ -17,7 +19,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import APPROVED, DOMAIN, EVENT, MISSED, NO_DUE, PENDING, SIGNAL_UPDATE
 
-LOG_LIMIT = 500
+LOG_LIMIT = 3000
 LOG_SHOWN = 100
 KEEP_DAYS = 60
 # Przez ile dni rodzic może uznać niezrobione zadanie.
@@ -108,16 +110,60 @@ def together_points(points: int) -> int:
     return (points * TOGETHER_PERCENT + 50) // 100
 
 
+def _local(at: str | None) -> tuple[str | None, str | None]:
+    """Dzień i godzina w strefie czasowej HA."""
+    moment = dt_util.parse_datetime(at) if at else None
+    if moment is None:
+        return None, None
+    moment = dt_util.as_local(moment)
+    return moment.date().isoformat(), moment.strftime("%H:%M")
+
+
+def _add_times(data: dict[str, Any]) -> None:
+    """Odtwórz z historii sprzed 0.4.0, kiedy zadania zostały zrobione."""
+    names = {i: chore["name"] for i, chore in data["chores"].items()}
+    done = {
+        (rec["child_id"], names.get(rec["chore_id"]), rec["period"])
+        for rec in data["records"].values()
+        if rec["status"] == APPROVED
+    }
+    ids = {name: i for i, name in names.items()}
+    claimed: dict[tuple[str, str], str] = {}
+    for entry in data["log"]:
+        key = (entry["child_id"], entry["text"])
+        if entry["kind"].startswith("chore_"):
+            entry["chore_id"] = ids.get(entry["text"])
+        if entry["kind"] == "chore_claimed":
+            claimed[key] = entry["at"]
+        elif entry["kind"] == "chore_rejected":
+            claimed.pop(key, None)
+        elif entry["kind"] == "chore_approved":
+            entry["done_at"] = claimed.pop(key, entry["at"])
+        elif entry["kind"] == "chore_missed":
+            # Kara jest naliczana tuż po północy, czyli już następnego dnia.
+            settled = date.fromisoformat(_local(entry["at"])[0])
+            entry["day"] = (settled - timedelta(days=1)).isoformat()
+            entry["restored"] = (*key, entry["day"]) in done
+    for rec in data["records"].values():
+        if rec["status"] == PENDING:
+            rec["claimed_at"] = claimed.get(
+                (rec["child_id"], names.get(rec["chore_id"]))
+            )
+
+
 class ChoresStore(Store[dict[str, Any]]):
     """Zapis danych z obsługą starszych wersji."""
 
     async def _async_migrate_func(
         self, old_major_version: int, old_minor_version: int, old_data: dict[str, Any]
     ) -> dict[str, Any]:
-        """Od 0.2.0 zadanie dla kilkorga dzieci jest domyślnie jedno."""
+        """Przenieś dane ze starszych wersji integracji."""
         if old_major_version == 1 and old_minor_version < 2:
+            # Od 0.2.0 zadanie dla kilkorga dzieci jest domyślnie jedno.
             for chore in old_data["chores"].values():
                 chore["shared"] = len(chore["children"]) > 1
+        if old_major_version == 1 and old_minor_version < 3:
+            _add_times(old_data)
         return old_data
 
 
@@ -128,7 +174,8 @@ class ChoresManager:
         """Przygotuj pusty stan."""
         self.hass = hass
         self.version = ""
-        self._store = ChoresStore(hass, 1, DOMAIN, minor_version=2)
+        self._store = ChoresStore(hass, 1, DOMAIN, minor_version=3)
+        self._actor = ""
         self.data: dict[str, Any] = {
             "day": None,
             "settings": {"allow_negative": False},
@@ -155,6 +202,15 @@ class ChoresManager:
         await self._store.async_remove()
 
     # --- pomocnicze ---
+
+    @contextmanager
+    def acting(self, name: str | None) -> Iterator[None]:
+        """Zapisuj w dzienniku, kto wykonuje te zmiany."""
+        previous, self._actor = self._actor, name or ""
+        try:
+            yield
+        finally:
+            self._actor = previous
 
     @property
     def today(self) -> date:
@@ -193,6 +249,7 @@ class ChoresManager:
         points: int = 0,
         money: float = 0,
         minutes: int = 0,
+        **details: Any,
     ) -> int:
         """Zmień salda, dopisz historię i zwróć faktyczną zmianę punktów."""
         if points < 0 and not self.data["settings"]["allow_negative"]:
@@ -209,6 +266,8 @@ class ChoresManager:
                 "points": points,
                 "money": money,
                 "minutes": minutes,
+                "by": self._actor,
+                **details,
             }
         )
         del self.data["log"][:-LOG_LIMIT]
@@ -239,7 +298,9 @@ class ChoresManager:
         if previous == today:
             return
         if previous is not None and previous < today:
-            self._settle(date.fromisoformat(previous))
+            # Rozliczenie robi integracja, nawet gdy wywołał je czyjś klik.
+            with self.acting(None):
+                self._settle(date.fromisoformat(previous))
         self.data["day"] = today
         limit = (self.today - timedelta(days=KEEP_DAYS)).isoformat()
         self.data["records"] = {
@@ -275,6 +336,8 @@ class ChoresManager:
             kind,
             chore["name"],
             points=-chore["penalty"],
+            chore_id=chore["id"],
+            day=record["period"],
         )
 
     def _refund(self, chore: dict[str, Any], record: dict[str, Any]) -> None:
@@ -301,7 +364,13 @@ class ChoresManager:
         if "deducted" in previous:
             # Punkty zostały już odjęte o północy, więc drugi raz nie znikają.
             record["deducted"] = previous["deducted"]
-            self._entry(self.data["children"][child_id], "chore_missed", chore["name"])
+            self._entry(
+                self.data["children"][child_id],
+                "chore_missed",
+                chore["name"],
+                chore_id=chore["id"],
+                day=period,
+            )
         else:
             self._deduct(chore, record, "chore_missed")
 
@@ -363,16 +432,21 @@ class ChoresManager:
                 "status": PENDING,
                 "date": self.today.isoformat(),
                 "points": points,
+                "claimed_at": dt_util.utcnow().isoformat(),
+                "together": child_ids if together else [],
             }
             if approve or chore["auto_approve"]:
-                self._approve(record)
+                self._approve(record, at_once=True)
             else:
                 self._entry(
-                    self.data["children"][child_id], "chore_claimed", chore["name"]
+                    self.data["children"][child_id],
+                    "chore_claimed",
+                    chore["name"],
+                    chore_id=chore_id,
                 )
         self._changed()
 
-    def _approve(self, record: dict[str, Any]) -> None:
+    def _approve(self, record: dict[str, Any], *, at_once: bool = False) -> None:
         chore = self.data["chores"][record["chore_id"]]
         self._refund(chore, record)
         record["status"] = APPROVED
@@ -382,6 +456,11 @@ class ChoresManager:
             "chore_approved",
             chore["name"],
             points=record["points"],
+            chore_id=chore["id"],
+            day=record["period"],
+            done_at=record.get("claimed_at"),
+            at_once=at_once,
+            together=record.get("together", []),
         )
 
     def _missed(self, chore: dict[str, Any], period: str) -> list[dict[str, Any]]:
@@ -417,6 +496,15 @@ class ChoresManager:
         for rec in missed:
             self._refund(chore, rec)
             del self.data["records"][self._key(chore, period, rec["child_id"])]
+        restored = {rec["child_id"] for rec in missed}
+        for entry in self.data["log"]:
+            if (
+                entry["kind"] == "chore_missed"
+                and entry["chore_id"] == chore_id
+                and entry.get("day") == period
+                and entry["child_id"] in restored
+            ):
+                entry["restored"] = True
         points = chore["points"]
         if len(child_ids) > 1:
             points = together_points(points)
@@ -428,6 +516,7 @@ class ChoresManager:
                 "status": PENDING,
                 "date": period,
                 "points": points,
+                "together": child_ids if len(child_ids) > 1 else [],
             }
             self._approve(record)
         self._changed()
@@ -753,6 +842,74 @@ class ChoresManager:
             return list(children)
         own = [i for i, child in children.items() if child["user_id"] == user.id]
         return own or list(children)
+
+    def history(
+        self, user: User, view: str, child_id: str | None, limit: int
+    ) -> dict[str, Any]:
+        """Dziennik: co, kto i kiedy zrobił, od najnowszych."""
+        children, chores = self.data["children"], self.data["chores"]
+        visible = [i for i in self.visible_children(user) if child_id in (None, i)]
+
+        def row(source: dict[str, Any], **values: Any) -> dict[str, Any]:
+            chore = chores.get(source.get("chore_id"), {})
+            return {
+                "child": children[source["child_id"]]["name"],
+                "emoji": chore.get("emoji", ""),
+                "by": source.get("by", ""),
+                "points": source["points"],
+                "money": source.get("money", 0),
+                "minutes": source.get("minutes", 0),
+                "together": [
+                    children[i]["name"]
+                    for i in source.get("together", [])
+                    if i in children
+                ],
+                **values,
+            }
+
+        rows = []
+        if view == "done":
+            for rec in self.data["records"].values():
+                if rec["status"] == PENDING and rec["child_id"] in visible:
+                    day, time = _local(rec.get("claimed_at"))
+                    rows.append(
+                        row(
+                            rec,
+                            kind="chore_claimed",
+                            name=chores[rec["chore_id"]]["name"],
+                            day=day or rec["date"],
+                            time=time,
+                        )
+                    )
+        for entry in reversed(self.data["log"]):
+            kind = entry["kind"]
+            if entry["child_id"] not in visible:
+                continue
+            values = {"kind": kind, "name": entry["text"]}
+            at_day, at_time = _local(entry["at"])
+            if view == "all":
+                values |= {"day": at_day, "time": at_time}
+            elif view == "done" and kind == "chore_approved":
+                day, time = _local(entry.get("done_at"))
+                values |= {"day": day or entry.get("day", at_day), "time": time}
+                if not entry.get("at_once"):
+                    values |= {"approved_day": at_day, "approved_time": at_time}
+            elif (
+                view == "missed"
+                and kind == "chore_missed"
+                and not entry.get("restored")
+            ):
+                values |= {"day": entry.get("day", at_day), "time": None}
+            else:
+                continue
+            rows.append(row(entry, **values))
+        if view != "all":
+            rows.sort(key=lambda r: (r["day"], r["time"] or ""), reverse=True)
+        return {
+            "today": self.today.isoformat(),
+            "rows": rows[:limit],
+            "more": len(rows) > limit,
+        }
 
     def snapshot(self, user: User) -> dict[str, Any]:
         """Stan panelu dla konkretnego użytkownika."""

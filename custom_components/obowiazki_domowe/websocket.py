@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, SIGNAL_UPDATE
-from .manager import SCHEMAS, ChoresError, ChoresManager
+from .manager import LOG_LIMIT, SCHEMAS, ChoresError, ChoresManager
 
 type Handler = Callable[[ChoresManager, dict[str, Any]], Any]
 
@@ -22,6 +22,7 @@ type Handler = Callable[[ChoresManager, dict[str, Any]], Any]
 def async_register_websocket(hass: HomeAssistant) -> None:
     """Zarejestruj polecenia panelu."""
     websocket_api.async_register_command(hass, ws_subscribe)
+    websocket_api.async_register_command(hass, ws_history)
 
     def command(name: str, schema: dict, handler: Handler, *, admin: bool) -> None:
         @callback
@@ -44,7 +45,8 @@ def async_register_websocket(hass: HomeAssistant) -> None:
                 )
                 return
             try:
-                result = handler(manager, msg)
+                with manager.acting(connection.user.name):
+                    result = handler(manager, msg)
             except ChoresError as err:
                 connection.send_error(msg["id"], "invalid", str(err))
                 return
@@ -150,6 +152,29 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         {vol.Required("allow_negative"): bool},
         lambda m, x: m.save_settings(x["allow_negative"]),
         admin=True,
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/history",
+        vol.Required("view"): vol.In(["done", "missed", "all"]),
+        vol.Optional("child_id", default=None): vol.Any(None, str),
+        vol.Optional("limit", default=50): vol.All(int, vol.Range(1, 2 * LOG_LIMIT)),
+    }
+)
+@callback
+def ws_history(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Zwróć dziennik dzieci widocznych dla tego konta."""
+    manager: ChoresManager | None = hass.data.get(DOMAIN)
+    if manager is None:
+        connection.send_error(msg["id"], "not_loaded", "Integracja jest wyłączona.")
+        return
+    connection.send_result(
+        msg["id"],
+        manager.history(connection.user, msg["view"], msg["child_id"], msg["limit"]),
     )
 
 

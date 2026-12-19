@@ -29,6 +29,8 @@ Przy dzieciach, zadaniach i nagrodach możesz wybrać emoji z palety albo wpisa�
 
 Aktualne punkty, kieszonkowe i minuty każdego dziecka są w zakładce **Punkty i salda**.
 
+Zakładka **Dziennik** pokazuje dzień po dniu, co, kto i kiedy zrobił: godzinę zgłoszenia, godzinę zatwierdzenia i konto, które zatwierdziło. Można wybrać jedno dziecko, a także zobaczyć zadania niezrobione albo wszystkie zmiany punktów i nagród. Integracja przechowuje 3000 ostatnich wpisów.
+
 ## Zasady
 
 - Dziecko zgłasza wykonanie zadania, a punkty dostaje po zatwierdzeniu przez rodzica. Zatwierdzanie można wyłączyć dla wybranych zadań.

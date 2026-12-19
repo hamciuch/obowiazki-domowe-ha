@@ -26,23 +26,36 @@ def async_register_services(hass: HomeAssistant) -> None:
         manager = loaded()
         return manager, manager.find("children", call.data["child"])
 
+    async def actor(call: ServiceCall) -> str:
+        user_id = call.context.user_id
+        user = await hass.auth.async_get_user(user_id) if user_id else None
+        return (user and user.name) or "Automatyzacja"
+
     async def add_points(call: ServiceCall) -> None:
+        name = await actor(call)
         manager, child_id = resolve(call)
-        manager.adjust_points(child_id, call.data["points"], call.data["reason"])
+        with manager.acting(name):
+            manager.adjust_points(child_id, call.data["points"], call.data["reason"])
 
     async def complete_chore(call: ServiceCall) -> None:
+        name = await actor(call)
         manager = loaded()
-        child_ids = [manager.find("children", name) for name in call.data["child"]]
+        child_ids = [manager.find("children", child) for child in call.data["child"]]
         chore_id = manager.find("chores", call.data["chore"])
-        manager.claim(child_ids, chore_id, approve=call.data["approve"])
+        with manager.acting(name):
+            manager.claim(child_ids, chore_id, approve=call.data["approve"])
 
     async def pay_money(call: ServiceCall) -> None:
+        name = await actor(call)
         manager, child_id = resolve(call)
-        manager.pay_money(child_id, call.data["amount"])
+        with manager.acting(name):
+            manager.pay_money(child_id, call.data["amount"])
 
     async def use_screen_time(call: ServiceCall) -> None:
+        name = await actor(call)
         manager, child_id = resolve(call)
-        manager.use_screen_time(child_id, call.data["minutes"])
+        with manager.acting(name):
+            manager.use_screen_time(child_id, call.data["minutes"])
 
     child = {vol.Required("child"): cv.string}
     for handler, schema in (

@@ -104,6 +104,9 @@ const CSS = `
   button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+  .filters { display: grid; gap: 12px; margin-bottom: 16px; }
+  .day { font-size: 16px; margin-bottom: 10px; }
+  .more { justify-content: center; margin-top: 16px; }
   .plus { color: var(--success-color, #2e7d32); } .minus { color: var(--error-color, #db4437); }
   .empty { text-align: center; padding: 32px 16px; }
   dialog { width: min(480px, calc(100vw - 24px)); max-height: 90vh; overflow: auto; border: 0; padding: 20px;
@@ -139,6 +142,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
     this.shadowRoot.append(h("style", {}, CSS), this._view, this._dialogs);
     this._tab = "today";
     this._picked = new Map();
+    this._filter = { view: "done", child: null, limit: 50 };
   }
 
   set hass(hass) {
@@ -168,8 +172,10 @@ class ObowiazkiDomowePanel extends HTMLElement {
     this._subscription = this._hass.connection.subscribeMessage(
       (state) => {
         this._state = state;
+        if (!state.children.some((c) => c.id === this._filter.child)) this._filter.child = null;
         this._render();
         this._checkVersion();
+        if (this._tab === "history") this._loadHistory();
       },
       { type: `${DOMAIN}/subscribe` },
     );
@@ -263,7 +269,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
       tabs.chores = ["Zadania", this._chores];
       tabs.rewards = ["Nagrody", this._rewards];
     }
-    tabs.history = ["Historia", this._history];
+    tabs.history = ["Dziennik", this._history];
     if (state.is_admin) tabs.settings = ["Ustawienia", this._settings];
     if (!tabs[this._tab]) this._tab = "today";
 
@@ -279,6 +285,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
             onclick: () => {
               this._tab = id;
               this._render();
+              if (id === "history") this._loadHistory();
             },
           },
           label,
@@ -758,29 +765,134 @@ class ObowiazkiDomowePanel extends HTMLElement {
     );
   }
 
+  // Dziennik jest pobierany osobno, bo może być dużo dłuższy niż reszta danych.
+  async _loadHistory() {
+    const query = (this._historyQuery = { ...this._filter });
+    try {
+      const result = await this._send("history", { view: query.view, child_id: query.child, limit: query.limit });
+      if (query !== this._historyQuery) return;
+      this._historyData = result;
+    } catch (err) {
+      if (query !== this._historyQuery) return;
+      this._toast(err.message || "Nie udało się wczytać dziennika.");
+      return;
+    }
+    if (this._tab === "history") this._render();
+  }
+
+  _setFilter(changes) {
+    this._filter = { ...this._filter, ...changes };
+    this._render();
+    this._loadHistory();
+  }
+
   _history() {
-    const { log } = this._state;
-    if (!log.length) return this._empty("Historia jest jeszcze pusta.");
+    const { children } = this._state;
+    const { view, child } = this._filter;
+    const data = this._historyData;
+    const chips = (label, options, selected, pick) =>
+      h(
+        "div",
+        { class: "actions", role: "group", "aria-label": label },
+        options.map(([value, text]) =>
+          h(
+            "button",
+            { class: "btn chip", "aria-pressed": String(value === selected), onclick: () => pick(value) },
+            text,
+          ),
+        ),
+      );
+    const empty = {
+      done: "Nie ma tu jeszcze zrobionych zadań.",
+      missed: "Nie ma tu niezrobionych zadań.",
+      all: "Dziennik jest jeszcze pusty.",
+    };
+    const days = new Map();
+    for (const row of data?.rows || []) days.set(row.day, [...(days.get(row.day) || []), row]);
     return h(
       "div",
-      { class: "card" },
-      log.map((e) =>
+      {},
+      h(
+        "div",
+        { class: "filters" },
+        chips(
+          "Co pokazać",
+          [
+            ["done", "Zrobione"],
+            ["missed", "Niezrobione"],
+            ["all", "Wszystkie zmiany"],
+          ],
+          view,
+          (value) => this._setFilter({ view: value, limit: 50 }),
+        ),
+        children.length > 1
+          ? chips(
+              "Które dziecko",
+              [[null, "Wszyscy"], ...children.map((c) => [c.id, `${c.emoji || "🙂"} ${c.name}`])],
+              child,
+              (value) => this._setFilter({ child: value, limit: 50 }),
+            )
+          : null,
+      ),
+      !data ? h("p", { class: "muted" }, "Wczytuję…") : null,
+      data && !data.rows.length ? this._empty(empty[view]) : null,
+      [...days].map(([day, rows]) =>
         h(
-          "div",
-          { class: "item" },
-          h(
-            "div",
-            { class: "grow" },
-            `${this._child(e.child_id).name}: ${e.text}`,
-            h(
-              "div",
-              { class: "muted" },
-              `${LOG_LABELS[e.kind] || e.kind} · ${new Date(e.at).toLocaleString("pl-PL", { dateStyle: "short", timeStyle: "short" })}`,
-            ),
-          ),
-          this._change(e),
+          "section",
+          { class: "card" },
+          h("h2", { class: "day" }, this._dayName(day, data.today)),
+          rows.map((row) => this._historyRow(row)),
         ),
       ),
+      data?.more
+        ? h(
+            "div",
+            { class: "actions more" },
+            h("button", { class: "btn", onclick: () => this._setFilter({ limit: this._filter.limit + 50 }) }, "Pokaż starsze"),
+          )
+        : null,
+    );
+  }
+
+  _dayName(day, today) {
+    const age = Math.round((new Date(`${today}T12:00:00Z`) - new Date(`${day}T12:00:00Z`)) / 86400000);
+    const date = new Date(`${day}T12:00:00`).toLocaleDateString("pl-PL", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: day.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric",
+    });
+    return { 0: `Dzisiaj, ${date}`, 1: `Wczoraj, ${date}` }[age] || date[0].toUpperCase() + date.slice(1);
+  }
+
+  _historyRow(row) {
+    const by = row.by ? ` (${row.by})` : "";
+    const details = [];
+    if (row.kind === "chore_approved" && "approved_time" in row) {
+      const when = `${row.approved_day === row.day ? "" : `${this._date(row.approved_day)}, `}${row.approved_time}`;
+      if (row.time) details.push(`zgłoszone ${row.time}`);
+      details.push(`zatwierdzone ${when}${by}`);
+    } else if (row.kind === "chore_approved" && this._filter.view === "done") {
+      details.push(`zrobione ${row.time}${by}`);
+    } else if (row.kind === "chore_claimed" && this._filter.view === "done") {
+      details.push(row.time && `zgłoszone ${row.time}`, "czeka na rodzica");
+    } else {
+      details.push(`${LOG_LABELS[row.kind] || row.kind}${by}`, row.time);
+    }
+    if (row.together.length > 1) details.push(`razem: ${this._names(row.together)}`);
+    const waiting = row.kind === "chore_claimed";
+    return h(
+      "div",
+      { class: "item" },
+      row.emoji ? h("span", { class: "emoji" }, row.emoji) : null,
+      h(
+        "div",
+        { class: "grow" },
+        h("b", {}, row.child),
+        `: ${row.name}`,
+        h("div", { class: "muted" }, details.filter(Boolean).join(" · ")),
+      ),
+      waiting ? null : this._change(row),
     );
   }
 

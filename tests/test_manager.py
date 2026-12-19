@@ -1,6 +1,7 @@
 """Testy zasad przyznawania punktów i nagród."""
 
 import pytest
+from pytest_homeassistant_custom_component.common import MockUser
 
 from custom_components.obowiazki_domowe.const import DOMAIN
 from custom_components.obowiazki_domowe.manager import (
@@ -283,6 +284,109 @@ async def test_restore_missed(manager, kids, add_chore, freezer):
     next_day(manager, freezer, 20)
     with pytest.raises(ChoresError):
         manager.restore([kids[0]], single, "2026-12-03")
+
+
+def journal(manager, view="done", child_id=None, limit=50):
+    """Dziennik widziany przez rodzica."""
+    user = MockUser(is_owner=True)
+    return manager.history(user, view, child_id, limit)["rows"]
+
+
+async def test_journal_done(manager, kids, add_chore, freezer):
+    """Widać, kto i kiedy zrobił oraz kto i kiedy zatwierdził."""
+    manager.claim([kids[0]], add_chore(emoji="🍽️"))
+    (row,) = journal(manager)
+    assert (row["child"], row["name"], row["emoji"]) == ("Ala", "Zmywarka", "🍽️")
+    assert (row["kind"], row["day"], row["time"]) == (
+        "chore_claimed",
+        "2026-12-02",
+        "12:00",
+    )
+    freezer.move_to("2026-12-03 17:30:00+00:00")
+    with manager.acting("Mama"):
+        manager.review_chore(claim_key(manager), True)
+    (row,) = journal(manager)
+    assert (row["day"], row["time"], row["points"]) == ("2026-12-02", "12:00", 10)
+    assert (row["approved_day"], row["approved_time"], row["by"]) == (
+        "2026-12-03",
+        "18:30",
+        "Mama",
+    )
+    assert journal(manager, child_id=kids[1]) == []
+    # Kliknięcie rodzica po północy nie robi z niego autora rozliczenia.
+    freezer.move_to("2026-12-04 11:00:00+00:00")
+    with manager.acting("Mama"):
+        manager.adjust_points(kids[0], 1, "")
+    rows = journal(manager, "all")
+    assert [(r["kind"], r["by"]) for r in rows[:2]] == [
+        ("points_adjusted", "Mama"),
+        ("chore_missed", ""),
+    ]
+
+
+async def test_journal_together_and_restored(manager, kids, add_chore, freezer):
+    """Wspólna praca ma oba imiona, a uznane zadanie znika z niezrobionych."""
+    chore = add_chore(children=list(kids), shared=True)
+    manager.claim(list(kids), chore, approve=True)
+    rows = journal(manager)
+    assert [r["together"] for r in rows] == [["Ala", "Olek"]] * 2
+    assert "approved_time" not in rows[0]
+    next_day(manager, freezer, 3)
+    next_day(manager, freezer, 4)
+    missed = journal(manager, "missed")
+    assert {(r["child"], r["day"]) for r in missed} == {
+        ("Ala", "2026-12-03"),
+        ("Olek", "2026-12-03"),
+    }
+    manager.restore([kids[1]], chore, "2026-12-03")
+    assert journal(manager, "missed") == []
+    row = journal(manager)[0]
+    assert (row["child"], row["day"], row["time"]) == ("Olek", "2026-12-03", None)
+    assert row["approved_day"] == "2026-12-04"
+
+
+async def test_journal_limit_and_deleted_chore(manager, kids, add_chore):
+    """Dziennik przeżywa usunięcie zadania i jest dzielony na części."""
+    chore = add_chore(auto_approve=True)
+    manager.claim([kids[0]], chore)
+    manager.delete_item("chores", chore)
+    assert [r["name"] for r in journal(manager)] == ["Zmywarka"]
+    manager.adjust_points(kids[0], 1, "")
+    user = MockUser(is_owner=True)
+    assert manager.history(user, "all", None, 1)["more"] is True
+    assert manager.history(user, "all", None, 2)["more"] is False
+
+
+async def test_journal_from_older_version(
+    hass, hass_storage, manager, kids, add_chore, freezer
+):
+    """Z historii sprzed 0.4.0 odtwarzany jest czas wykonania."""
+    chore = add_chore(emoji="🍽️")
+    manager.claim([kids[0]], chore)
+    freezer.move_to("2026-12-02 15:00:00+00:00")
+    manager.review_chore(claim_key(manager), True)
+    next_day(manager, freezer, 3)
+    freezer.move_to("2026-12-03 23:00:05+00:00")
+    manager.rollover()
+    manager.claim([kids[0]], chore)
+    await manager.async_save()
+    stored = hass_storage[DOMAIN]
+    stored["minor_version"] = 2
+    for entry in stored["data"]["log"]:
+        for field in ("by", "chore_id", "day", "done_at", "at_once", "together"):
+            entry.pop(field, None)
+    for record in stored["data"]["records"].values():
+        record.pop("claimed_at", None)
+        record.pop("together", None)
+    loaded = ChoresManager(hass)
+    await loaded.async_load()
+    assert [(r["day"], r["time"]) for r in journal(loaded)] == [
+        ("2026-12-04", "00:00"),
+        ("2026-12-02", "12:00"),
+    ]
+    assert journal(loaded)[1]["approved_time"] == "16:00"
+    assert journal(loaded)[1]["emoji"] == "🍽️"
+    assert [r["day"] for r in journal(loaded, "missed")] == ["2026-12-03"]
 
 
 async def test_rewards(manager, kids):
