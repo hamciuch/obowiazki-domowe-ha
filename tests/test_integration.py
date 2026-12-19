@@ -131,6 +131,13 @@ async def test_websocket_permissions(
     assert own["linked"] is True
     other = await send("claim", child_ids=[kids[1]], chore_id=chore)
     assert other["error"]["code"] == "unauthorized"
+    assert own["version"]
+    # Stary panel (0.1.0) wysyła jedno dziecko w polu child_id.
+    old = await send("claim", child_id=kids[1], chore_id=chore)
+    assert old["error"]["code"] == "unauthorized"
+    assert (await send("claim", child_id=kids[0], chore_id=chore))["success"]
+    assert (await send("unclaim", child_id=kids[0], chore_id=chore))["success"]
+    assert (await send("claim", chore_id=chore))["error"]["code"] == "unauthorized"
     assert (await send("claim", child_ids=list(kids), chore_id=chore))["success"]
     for command, data in (
         ("adjust_points", {"child_id": kids[0], "points": 100}),

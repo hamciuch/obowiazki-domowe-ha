@@ -1,6 +1,7 @@
 // Panel "Obowiązki" dla Home Assistant. Bez zależności i bez budowania.
 
 const DOMAIN = "obowiazki_domowe";
+const VERSION = new URL(import.meta.url).searchParams.get("v");
 const DAYS = ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"];
 const STATUS = {
   pending: "Czeka na rodzica",
@@ -168,10 +169,26 @@ class ObowiazkiDomowePanel extends HTMLElement {
       (state) => {
         this._state = state;
         this._render();
+        this._checkVersion();
       },
       { type: `${DOMAIN}/subscribe` },
     );
     this._subscription.catch(() => this._toast("Nie udało się połączyć z integracją."));
+  }
+
+  // Po aktualizacji integracji otwarty panel jest nieaktualny, więc wczytuje się ponownie.
+  _checkVersion() {
+    const version = this._state?.version;
+    if (!VERSION || !version || version === VERSION || this.shadowRoot.querySelector("dialog")) return;
+    const key = `${DOMAIN}_reloaded`;
+    if (sessionStorage.getItem(key) === version) {
+      // Jedna próba wystarczy, inaczej strona mogłaby odświeżać się bez końca.
+      if (!this._outdated) this._toast("Jest nowa wersja panelu. Zamknij aplikację i otwórz ją ponownie.");
+      this._outdated = true;
+      return;
+    }
+    sessionStorage.setItem(key, version);
+    location.reload();
   }
 
   async _send(type, data) {
@@ -1097,6 +1114,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
     const close = () => {
       dialog.close();
       dialog.remove();
+      this._checkVersion();
     };
     const dialog = h(
       "dialog",

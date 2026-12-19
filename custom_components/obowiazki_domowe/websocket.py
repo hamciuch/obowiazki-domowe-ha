@@ -67,10 +67,12 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     command(
         "claim",
         {
-            vol.Required("child_ids"): vol.All([str], vol.Length(min=1)),
+            vol.Optional("child_ids"): vol.All([str], vol.Length(min=1)),
+            # Panel z wersji 0.1.0, który został otwarty w trakcie aktualizacji.
+            vol.Optional("child_id"): str,
             vol.Required("chore_id"): str,
         },
-        lambda m, x: m.claim(x["child_ids"], x["chore_id"]),
+        lambda m, x: m.claim(x.get("child_ids") or [x.get("child_id")], x["chore_id"]),
         admin=False,
     )
     command(

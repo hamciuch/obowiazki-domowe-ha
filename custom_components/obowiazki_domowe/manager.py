@@ -127,6 +127,7 @@ class ChoresManager:
     def __init__(self, hass: HomeAssistant) -> None:
         """Przygotuj pusty stan."""
         self.hass = hass
+        self.version = ""
         self._store = ChoresStore(hass, 1, DOMAIN, minor_version=2)
         self.data: dict[str, Any] = {
             "day": None,
@@ -758,6 +759,7 @@ class ChoresManager:
         data = self.data
         visible = self.visible_children(user)
         result = {
+            "version": self.version,
             "is_admin": user.is_admin,
             "linked": not user.is_admin
             and any(data["children"][i]["user_id"] == user.id for i in visible),

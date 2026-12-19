@@ -1,5 +1,10 @@
 # Zmiany
 
+## 0.3.1
+
+- Naprawa błędu „not a valid option, did you mean 'child_ids'” na urządzeniach, które miały otwarty panel w trakcie aktualizacji.
+- Otwarty panel sam wczytuje się ponownie po aktualizacji integracji.
+
 ## 0.3.0
 
 - Paleta emoji przy dzieciach, zadaniach i nagrodach.

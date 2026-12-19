@@ -38,7 +38,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ChoresConfigEntry) -> bool:
     """Uruchom integrację."""
+    integration = await async_get_integration(hass, DOMAIN)
     manager = ChoresManager(hass)
+    manager.version = str(integration.version)
     await manager.async_load()
     entry.runtime_data = manager
     hass.data[DOMAIN] = manager
@@ -52,7 +54,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChoresConfigEntry) -> bo
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    integration = await async_get_integration(hass, DOMAIN)
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_URL,
