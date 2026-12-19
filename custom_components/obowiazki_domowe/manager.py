@@ -151,6 +151,24 @@ def _add_times(data: dict[str, Any]) -> None:
             )
 
 
+def _merge_together(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Wspólna praca to jeden wiersz dziennika, a nie po jednym na dziecko."""
+    result: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+    for row in rows:
+        if len(row["together"]) > 1:
+            key = tuple(
+                tuple(value) if isinstance(value, list) else value
+                for name, value in sorted(row.items())
+                if name != "child"
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+        result.append(row)
+    return result
+
+
 class ChoresStore(Store[dict[str, Any]]):
     """Zapis danych z obsługą starszych wersji."""
 
@@ -271,6 +289,8 @@ class ChoresManager:
             }
         )
         del self.data["log"][:-LOG_LIMIT]
+        together = details.get("together") or []
+        children = self.data["children"]
         self.hass.bus.async_fire(
             EVENT,
             {
@@ -280,6 +300,10 @@ class ChoresManager:
                 "name": text,
                 "points": points,
                 "balance": child["points"],
+                # Wspólna praca daje zdarzenie dla każdego dziecka. Powiadomienie
+                # wysyłane tylko przy „lead” przychodzi raz na całą grupę.
+                "together": [children[i]["name"] for i in together if i in children],
+                "lead": not together or together[0] == child["id"],
             },
         )
         return points
@@ -443,6 +467,7 @@ class ChoresManager:
                     "chore_claimed",
                     chore["name"],
                     chore_id=chore_id,
+                    together=record["together"],
                 )
         self._changed()
 
@@ -553,6 +578,7 @@ class ChoresManager:
                     self.data["children"][record["child_id"]],
                     "chore_rejected",
                     chore["name"],
+                    together=record.get("together", []),
                 )
             else:
                 self._miss(chore, record["period"], record["child_id"])
@@ -903,6 +929,7 @@ class ChoresManager:
             else:
                 continue
             rows.append(row(entry, **values))
+        rows = _merge_together(rows)
         if view != "all":
             rows.sort(key=lambda r: (r["day"], r["time"] or ""), reverse=True)
         return {

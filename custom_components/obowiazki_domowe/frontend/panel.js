@@ -204,13 +204,16 @@ class ObowiazkiDomowePanel extends HTMLElement {
   // Polecenie z przycisku: blokuje podwójne kliknięcie i pokazuje błąd.
   _action(type, data) {
     return async (event) => {
+      // Przy zatwierdzaniu blokuje też drugi przycisk, żeby nie wysłać obu decyzji.
       const button = event.currentTarget;
-      button.disabled = true;
+      const group = button.closest(".decision") || button;
+      const buttons = group === button ? [button] : [...group.querySelectorAll("button")];
+      buttons.forEach((b) => (b.disabled = true));
       try {
         await this._send(type, data);
       } catch (err) {
         this._toast(err.message || "Coś poszło nie tak.");
-        button.disabled = false;
+        buttons.forEach((b) => (b.disabled = false));
       }
     };
   }
@@ -570,7 +573,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
         ),
         h(
           "div",
-          { class: "actions" },
+          { class: "actions decision" },
           h("button", { class: "btn", onclick: this._action(type, { key, approve: false }) }, reject),
           h("button", { class: "btn primary", onclick: this._action(type, { key, approve: true }) }, "Zatwierdź"),
         ),
@@ -879,7 +882,8 @@ class ObowiazkiDomowePanel extends HTMLElement {
     } else {
       details.push(`${LOG_LABELS[row.kind] || row.kind}${by}`, row.time);
     }
-    if (row.together.length > 1) details.push(`razem: ${this._names(row.together)}`);
+    const together = row.together.length > 1;
+    if (together) details.push("razem, punkty dla każdego");
     const waiting = row.kind === "chore_claimed";
     return h(
       "div",
@@ -888,7 +892,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
       h(
         "div",
         { class: "grow" },
-        h("b", {}, row.child),
+        h("b", {}, together ? this._names(row.together) : row.child),
         `: ${row.name}`,
         h("div", { class: "muted" }, details.filter(Boolean).join(" · ")),
       ),

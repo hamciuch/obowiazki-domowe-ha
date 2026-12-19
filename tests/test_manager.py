@@ -1,9 +1,13 @@
 """Testy zasad przyznawania punktów i nagród."""
 
-import pytest
-from pytest_homeassistant_custom_component.common import MockUser
+from collections import Counter
+import contextlib
+import random
 
-from custom_components.obowiazki_domowe.const import DOMAIN
+import pytest
+from pytest_homeassistant_custom_component.common import MockUser, async_capture_events
+
+from custom_components.obowiazki_domowe.const import DOMAIN, EVENT
 from custom_components.obowiazki_domowe.manager import (
     ChoresError,
     ChoresManager,
@@ -328,9 +332,9 @@ async def test_journal_together_and_restored(manager, kids, add_chore, freezer):
     """Wspólna praca ma oba imiona, a uznane zadanie znika z niezrobionych."""
     chore = add_chore(children=list(kids), shared=True)
     manager.claim(list(kids), chore, approve=True)
-    rows = journal(manager)
-    assert [r["together"] for r in rows] == [["Ala", "Olek"]] * 2
-    assert "approved_time" not in rows[0]
+    (row,) = journal(manager)
+    assert row["together"] == ["Ala", "Olek"]
+    assert "approved_time" not in row
     next_day(manager, freezer, 3)
     next_day(manager, freezer, 4)
     missed = journal(manager, "missed")
@@ -455,3 +459,113 @@ async def test_data_survives_restart(hass, manager, kids, add_chore):
     loaded = ChoresManager(hass)
     await loaded.async_load()
     assert loaded.data == manager.data
+
+
+async def test_journal_together_is_one_row(manager, kids, add_chore):
+    """Wspólne zgłoszenie i zatwierdzenie to po jednym wierszu, nie po dwa."""
+    chore = add_chore(children=list(kids), shared=True)
+    manager.claim(list(kids), chore)
+    assert [r["kind"] for r in journal(manager)] == ["chore_claimed"]
+    manager.review_chore(claim_key_any(manager), True)
+    assert [r["kind"] for r in journal(manager)] == ["chore_approved"]
+    kinds = [r["kind"] for r in journal(manager, "all")]
+    assert kinds == ["chore_approved", "chore_claimed"]
+    # Dziecko wybrane w filtrze nadal widzi swoją wspólną pracę.
+    assert len(journal(manager, "done", kids[1])) == 1
+    for child_id in kids:
+        assert manager.data["children"][child_id]["points"] == together_points(10)
+
+
+def claim_key_any(manager):
+    """Klucz dowolnego oczekującego zgłoszenia."""
+    return next(
+        k for k, r in manager.data["records"].items() if r["status"] == "pending"
+    )
+
+
+async def test_events_mark_one_child_of_group(hass, manager, kids, add_chore):
+    """Przy wspólnej pracy tylko jedno zdarzenie ma „lead”, więc powiadomienie jest jedno."""
+    events = async_capture_events(hass, EVENT)
+    chore = add_chore(children=list(kids), shared=True)
+    alone = add_chore(name="Śmieci")
+    manager.claim(list(kids), chore)
+    manager.claim([kids[0]], alone)
+    await hass.async_block_till_done()
+    claimed = [e.data for e in events if e.data["type"] == "chore_claimed"]
+    assert [(e["name"], e["lead"], e["together"]) for e in claimed] == [
+        ("Zmywarka", True, ["Ala", "Olek"]),
+        ("Zmywarka", False, ["Ala", "Olek"]),
+        ("Śmieci", True, []),
+    ]
+    manager.review_chore(manager.pending_claims()[0]["key"], True)
+    await hass.async_block_till_done()
+    approved = [e.data for e in events if e.data["type"] == "chore_approved"]
+    assert sorted(e["lead"] for e in approved) == [False, True]
+    assert len(manager.pending_claims()) == 1
+
+
+@pytest.mark.parametrize("seed", range(40))
+async def test_never_approved_twice(manager, kids, freezer, seed):
+    """Losowe klikanie nigdy nie daje dwóch zatwierdzeń ani duplikatów do sprawdzenia."""
+    rnd = random.Random(seed)
+    children = [*kids, manager.save_item("children", {"name": "Ewa"})]
+    chores = [
+        manager.save_item(
+            "chores",
+            {
+                "name": f"Zadanie {i}",
+                "points": rnd.choice([4, 10]),
+                "penalty": rnd.choice([0, 3]),
+                "children": rnd.sample(children, rnd.randint(1, 3)),
+                "shared": rnd.random() < 0.6,
+                "auto_approve": rnd.random() < 0.2,
+                "deduct_unapproved": rnd.random() < 0.4,
+                "schedule": rnd.choice(["daily", "weekly", "once"]),
+                "weekdays": [0, 2, 4],
+                "due_date": rnd.choice([None, "2026-12-05"]),
+            },
+        )
+        for i in range(4)
+    ]
+    manager.adjust_points(children[0], 50, "")
+    day = 2
+    for _ in range(60):
+        chore = manager.data["chores"][rnd.choice(chores)]
+        some = rnd.sample(chore["children"], rnd.randint(1, len(chore["children"])))
+        action = rnd.random()
+        with contextlib.suppress(ChoresError):
+            if action < 0.1 and day < 12:
+                day += 1
+                next_day(manager, freezer, day)
+            elif action < 0.45:
+                manager.claim(some, chore["id"])
+            elif action < 0.75 and (pending := manager.pending_claims()):
+                key = rnd.choice(pending)["key"]
+                approve = rnd.random() < 0.7
+                manager.review_chore(key, approve)
+                # Drugie kliknięcie, np. z drugiego telefonu rodzica.
+                with pytest.raises(ChoresError):
+                    manager.review_chore(key, approve)
+            elif action < 0.85:
+                manager.unclaim(some[0], chore["id"])
+            elif missed := manager.missed_items():
+                item = rnd.choice(missed)
+                manager.restore(item["child_ids"][:1], item["chore_id"], item["period"])
+        pending = {
+            k for k, r in manager.data["records"].items() if r["status"] == "pending"
+        }
+        shown = [
+            k for item in manager.pending_claims() for k in manager._group(item["key"])
+        ]
+        assert sorted(shown) == sorted(pending)
+        approved = Counter(
+            (e["child_id"], e["chore_id"], e["day"])
+            for e in manager.data["log"]
+            if e["kind"] == "chore_approved"
+        )
+        assert max(approved.values(), default=0) <= 1
+        for child in manager.data["children"].values():
+            logged = sum(
+                e["points"] for e in manager.data["log"] if e["child_id"] == child["id"]
+            )
+            assert logged == child["points"]

@@ -1,5 +1,11 @@
 # Zmiany
 
+## 0.4.1
+
+- Dziennik pokazuje zadanie zrobione wspólnie jako jeden wiersz z imionami wszystkich dzieci, zamiast osobnego, takiego samego wiersza dla każdego dziecka.
+- Zdarzenie `obowiazki_domowe_event` ma nowe pola `together` (imiona dzieci, które robiły zadanie razem) i `lead` (`true` tylko w jednym zdarzeniu z grupy). Przykładowe powiadomienie z README przychodzi teraz raz na wspólne zadanie, a nie raz na każde dziecko.
+- W „Do zatwierdzenia” kliknięcie „Zatwierdź” blokuje też „Odrzuć” (i odwrotnie), dopóki HA nie odpowie.
+
 ## 0.4.0
 
 - Zakładka „Dziennik” zamiast „Historii”: co, kto i kiedy zrobił, z podziałem na dni. Widać godzinę zgłoszenia, godzinę zatwierdzenia i konto, które zatwierdziło.

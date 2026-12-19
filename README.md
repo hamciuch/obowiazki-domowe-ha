@@ -65,7 +65,7 @@ Każde dziecko ma urządzenie z sensorami: punkty, kieszonkowe, czas przed ekran
 
 Dostępne akcje: `obowiazki_domowe.add_points`, `complete_chore`, `pay_money` i `use_screen_time`. Dziecko i zadanie podaje się po nazwie. W `complete_chore` można podać listę dzieci, które robiły zadanie razem.
 
-Przy każdej zmianie integracja wysyła zdarzenie `obowiazki_domowe_event` z polami `type`, `child`, `name`, `points` i `balance`. Gdy dzieci robią zadanie razem, każde ma swoje zdarzenie. Przykład powiadomienia dla rodzica (zmień nazwę telefonu na swoją):
+Przy każdej zmianie integracja wysyła zdarzenie `obowiazki_domowe_event` z polami `type`, `child`, `name`, `points`, `balance`, `together` i `lead`. Gdy dzieci robią zadanie razem, każde ma swoje zdarzenie, `together` zawiera imiona ich wszystkich, a `lead` jest `true` tylko w jednym z nich. Warunek na `lead` sprawia, że powiadomienie przychodzi raz na całą grupę. Przykład powiadomienia dla rodzica (zmień nazwę telefonu na swoją):
 
 ```yaml
 alias: Dziecko zgłosiło zadanie
@@ -74,10 +74,13 @@ triggers:
     event_type: obowiazki_domowe_event
     event_data:
       type: chore_claimed
+conditions:
+  - condition: template
+    value_template: "{{ trigger.event.data.lead }}"
 actions:
   - action: notify.mobile_app_telefon_rodzica
     data:
-      title: "{{ trigger.event.data.child }}"
+      title: "{{ trigger.event.data.together | join(', ') or trigger.event.data.child }}"
       message: "Do sprawdzenia: {{ trigger.event.data.name }}"
 ```
 
