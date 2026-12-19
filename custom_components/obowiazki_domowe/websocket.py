@@ -46,7 +46,9 @@ def async_register_websocket(hass: HomeAssistant) -> None:
                 return
             try:
                 with manager.acting(connection.user.name):
-                    result = handler(manager, msg)
+                    result = handler(
+                        manager, {**msg, "is_admin": connection.user.is_admin}
+                    )
             except ChoresError as err:
                 connection.send_error(msg["id"], "invalid", str(err))
                 return
@@ -74,7 +76,11 @@ def async_register_websocket(hass: HomeAssistant) -> None:
             vol.Optional("child_id"): str,
             vol.Required("chore_id"): str,
         },
-        lambda m, x: m.claim(x.get("child_ids") or [x.get("child_id")], x["chore_id"]),
+        lambda m, x: m.claim(
+            x.get("child_ids") or [x.get("child_id")],
+            x["chore_id"],
+            anytime=x["is_admin"],
+        ),
         admin=False,
     )
     command(
@@ -149,8 +155,18 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     )
     command(
         "save_settings",
-        {vol.Required("allow_negative"): bool},
-        lambda m, x: m.save_settings(x["allow_negative"]),
+        {
+            vol.Optional("allow_negative"): bool,
+            vol.Optional("morning_until"): str,
+            vol.Optional("evening_from"): str,
+        },
+        lambda m, x: m.save_settings(
+            **{
+                key: x[key]
+                for key in ("allow_negative", "morning_until", "evening_from")
+                if key in x
+            }
+        ),
         admin=True,
     )
 

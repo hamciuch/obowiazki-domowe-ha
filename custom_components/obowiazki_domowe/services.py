@@ -43,7 +43,9 @@ def async_register_services(hass: HomeAssistant) -> None:
         child_ids = [manager.find("children", child) for child in call.data["child"]]
         chore_id = manager.find("chores", call.data["chore"])
         with manager.acting(name):
-            manager.claim(child_ids, chore_id, approve=call.data["approve"])
+            manager.claim(
+                child_ids, chore_id, approve=call.data["approve"], anytime=True
+            )
 
     async def pay_money(call: ServiceCall) -> None:
         name = await actor(call)

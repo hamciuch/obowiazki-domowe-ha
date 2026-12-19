@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -39,6 +39,23 @@ def _iso_date(value: Any) -> str:
         raise vol.Invalid("nieprawidłowa data") from err
 
 
+# Do której można zgłaszać zadania poranne i od której wieczorne.
+DEFAULT_SETTINGS = {
+    "allow_negative": False,
+    "morning_until": "12:00",
+    "evening_from": "17:00",
+}
+PARTS = ["any", "morning", "evening"]
+
+
+def _hhmm(value: Any) -> str:
+    try:
+        moment = time.fromisoformat(value)
+    except (TypeError, ValueError) as err:
+        raise vol.Invalid("nieprawidłowa godzina") from err
+    return moment.strftime("%H:%M")
+
+
 _TEXT = vol.All(str, vol.Strip, vol.Length(min=1, max=80))
 _EMOJI = vol.All(str, vol.Strip, vol.Length(max=16))
 _POINTS = vol.All(int, vol.Range(min=0, max=100000))
@@ -71,6 +88,7 @@ SCHEMAS: dict[str, vol.Schema] = {
                 vol.All(int, vol.Range(min=0, max=6))
             ],
             vol.Optional("due_date", default=None): vol.Any(None, _iso_date),
+            vol.Optional("part", default="any"): vol.In(PARTS),
         }
     ),
     "rewards": vol.Schema(
@@ -182,6 +200,11 @@ class ChoresStore(Store[dict[str, Any]]):
                 chore["shared"] = len(chore["children"]) > 1
         if old_major_version == 1 and old_minor_version < 3:
             _add_times(old_data)
+        if old_major_version == 1 and old_minor_version < 4:
+            # Od 0.5.0 zadanie może być na rano albo na wieczór.
+            for chore in old_data["chores"].values():
+                chore.setdefault("part", "any")
+            old_data["settings"] = DEFAULT_SETTINGS | old_data["settings"]
         return old_data
 
 
@@ -192,11 +215,11 @@ class ChoresManager:
         """Przygotuj pusty stan."""
         self.hass = hass
         self.version = ""
-        self._store = ChoresStore(hass, 1, DOMAIN, minor_version=3)
+        self._store = ChoresStore(hass, 1, DOMAIN, minor_version=4)
         self._actor = ""
         self.data: dict[str, Any] = {
             "day": None,
-            "settings": {"allow_negative": False},
+            "settings": dict(DEFAULT_SETTINGS),
             "children": {},
             "chores": {},
             "rewards": {},
@@ -234,6 +257,25 @@ class ChoresManager:
     def today(self) -> date:
         """Dzisiejsza data w strefie czasowej HA."""
         return dt_util.now().date()
+
+    def available(self, chore: dict[str, Any]) -> bool:
+        """Czy teraz jest pora na to zadanie (rano albo wieczorem)."""
+        now = dt_util.now().strftime("%H:%M")
+        settings = self.data["settings"]
+        if chore["part"] == "morning":
+            return now < settings["morning_until"]
+        if chore["part"] == "evening":
+            return now >= settings["evening_from"]
+        return True
+
+    def part_hint(self, chore: dict[str, Any]) -> str | None:
+        """Kiedy można zgłosić zadanie, np. „rano, do 12:00”."""
+        settings = self.data["settings"]
+        if chore["part"] == "morning":
+            return f"rano, do {settings['morning_until']}"
+        if chore["part"] == "evening":
+            return f"wieczorem, od {settings['evening_from']}"
+        return None
 
     @callback
     def _changed(self) -> None:
@@ -428,9 +470,17 @@ class ChoresManager:
 
     @callback
     def claim(
-        self, child_ids: list[str], chore_id: str, *, approve: bool = False
+        self,
+        child_ids: list[str],
+        chore_id: str,
+        *,
+        approve: bool = False,
+        anytime: bool = False,
     ) -> None:
-        """Zgłoś wykonanie zadania przez jedno dziecko albo kilkoro razem."""
+        """Zgłoś wykonanie zadania przez jedno dziecko albo kilkoro razem.
+
+        Rodzic (anytime) może zgłosić zadanie poranne czy wieczorne o każdej porze.
+        """
         self.rollover()
         chore = self._get("chores", chore_id)
         period = open_period(chore, self.today)
@@ -442,6 +492,8 @@ class ChoresManager:
         together = len(child_ids) > 1
         if together and not is_joint(chore):
             raise ChoresError("To zadanie każde dziecko robi osobno.")
+        if not anytime and not self.available(chore):
+            raise ChoresError(f"To zadanie można zgłosić {self.part_hint(chore)}.")
         keys = [self._key(chore, period, child_id) for child_id in child_ids]
         if any(key in self.data["records"] for key in keys) or (
             is_joint(chore) and self._claims(chore, period)
@@ -716,9 +768,15 @@ class ChoresManager:
         self._changed()
 
     @callback
-    def save_settings(self, allow_negative: bool) -> None:
-        """Zapisz ustawienia."""
-        self.data["settings"]["allow_negative"] = allow_negative
+    def save_settings(self, **changes: Any) -> None:
+        """Zapisz ustawienia; pominięte zostają bez zmian."""
+        settings = self.data["settings"] | changes
+        try:
+            settings["morning_until"] = _hhmm(settings["morning_until"])
+            settings["evening_from"] = _hhmm(settings["evening_from"])
+        except vol.Invalid as err:
+            raise ChoresError(f"Sprawdź godziny: {err}") from err
+        self.data["settings"] = settings
         self._changed()
 
     # --- odczyt ---
@@ -755,6 +813,9 @@ class ChoresManager:
                     "due_date": chore["due_date"] if once else None,
                     "status": status,
                     "taken_by": taken_by,
+                    "part": chore["part"],
+                    "available": self.available(chore),
+                    "part_hint": self.part_hint(chore),
                 }
             )
         return items
@@ -791,6 +852,9 @@ class ChoresManager:
                     "penalty": chore["penalty"],
                     "due_date": chore["due_date"] if once else None,
                     "status": status,
+                    "part": chore["part"],
+                    "available": self.available(chore),
+                    "part_hint": self.part_hint(chore),
                     "children": [
                         {"id": i, "name": self.data["children"][i]["name"]}
                         for i in chore["children"]

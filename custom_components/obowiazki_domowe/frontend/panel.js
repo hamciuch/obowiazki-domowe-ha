@@ -3,6 +3,11 @@
 const DOMAIN = "obowiazki_domowe";
 const VERSION = new URL(import.meta.url).searchParams.get("v");
 const DAYS = ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"];
+const PARTS = [
+  ["morning", "☀️ Rano"],
+  ["any", "W ciągu dnia"],
+  ["evening", "🌙 Wieczorem"],
+];
 const STATUS = {
   pending: "Czeka na rodzica",
   approved: "Zrobione",
@@ -325,7 +330,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
             "section",
             { class: "card", style: "margin-bottom:16px" },
             h("h2", { style: "margin-bottom:12px" }, "👥 Wspólne zadania"),
-            joint.map((item) => this._jointRow(item)),
+            this._byPart(joint, (item) => this._jointRow(item)),
           )
         : null,
       h("div", { class: "columns" }, children.map((child) => this._childCard(child))),
@@ -419,6 +424,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
     if (self) picked.add(self);
     this._picked.set(item.chore_id, picked);
 
+    const allowed = this._canClaim(item);
     const summary = h("span", { class: "muted", "aria-live": "polite" });
     const save = h(
       "button",
@@ -445,12 +451,16 @@ class ObowiazkiDomowePanel extends HTMLElement {
     );
     const together = h(
       "button",
-      { class: "btn primary", onclick: this._action("claim", { child_ids: all, chore_id: item.chore_id }) },
+      {
+        class: "btn primary",
+        disabled: !allowed,
+        onclick: this._action("claim", { child_ids: all, chore_id: item.chore_id }),
+      },
       all.length > 2 ? "Zrobione przez wszystkich" : "Zrobione wspólnie",
     );
     const refresh = () => {
       chips.forEach((chip, index) => chip.setAttribute("aria-pressed", String(picked.has(all[index]))));
-      save.disabled = !picked.size;
+      save.disabled = !picked.size || !allowed;
       if (!picked.size) summary.textContent = "Kto to zrobił?";
       else summary.textContent = picked.size > 1 ? `Każde dostanie ${item.together_points} pkt` : `+${item.points} pkt`;
     };
@@ -461,6 +471,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
       head(
         [
           `+${item.points} pkt, razem po ${item.together_points} pkt`,
+          !item.available && this._partHint(item),
           item.penalty && `−${item.penalty} pkt dla każdego, jeśli nikt nie zrobi`,
           item.due_date && `do ${this._date(item.due_date)}`,
         ].filter(Boolean),
@@ -484,9 +495,9 @@ class ObowiazkiDomowePanel extends HTMLElement {
         h("span", {}, `💰 ${this._money(child.money)}`),
         h("span", {}, `📱 ${child.screen_minutes} min`),
       ),
-      h("h3", {}, "Zadania"),
+      own.length ? null : h("h3", {}, "Zadania"),
       own.length
-        ? own.map((item) => this._choreRow(child, item))
+        ? this._byPart(own, (item) => this._choreRow(child, item), "Zadania")
         : h("p", { class: "muted" }, child.today.length ? "Na dziś są tylko zadania wspólne." : "Na dziś nie ma zadań."),
       this._state.rewards.length ? h("h3", {}, "Nagrody") : null,
       requests.map((request) =>
@@ -506,16 +517,44 @@ class ObowiazkiDomowePanel extends HTMLElement {
     );
   }
 
+  // Zadania podzielone na rano, w ciągu dnia i wieczorem; bez podziału, gdy wszystkie są „kiedykolwiek”.
+  _byPart(items, render, plain) {
+    if (items.every((item) => item.part === "any")) return [plain && h("h3", {}, plain), ...items.map(render)];
+    return PARTS.flatMap(([part, label]) => {
+      const group = items.filter((item) => item.part === part);
+      return group.length ? [h("h3", {}, label), ...group.map(render)] : [];
+    });
+  }
+
+  // Poranne po czasie już przepadło, wieczorne jeszcze czeka.
+  _partHint(item) {
+    return item.part === "morning" ? `pora minęła (${item.part_hint})` : `można zgłosić ${item.part_hint}`;
+  }
+
+  // Rodzic może zgłosić zadanie o każdej porze, dziecko tylko w jego porze dnia.
+  _canClaim(item) {
+    return item.available || this._state.is_admin;
+  }
+
   _choreRow(child, item) {
     const ids = { child_id: child.id, chore_id: item.chore_id };
     const details = [`+${item.points} pkt`];
     if (item.status === "todo") {
+      if (!item.available) details.push(this._partHint(item));
       if (item.penalty) details.push(`−${item.penalty} pkt, jeśli nie zrobisz`);
       if (item.due_date) details.push(`do ${this._date(item.due_date)}`);
     } else details.push(STATUS[item.status]);
     let button = null;
     if (item.status === "todo")
-      button = h("button", { class: "btn primary", onclick: this._action("claim", { child_ids: [child.id], chore_id: item.chore_id }) }, "Zrobione!");
+      button = h(
+        "button",
+        {
+          class: "btn primary",
+          disabled: !this._canClaim(item),
+          onclick: this._action("claim", { child_ids: [child.id], chore_id: item.chore_id }),
+        },
+        "Zrobione!",
+      );
     if (item.status === "pending")
       button = h("button", { class: "btn", onclick: this._action("unclaim", ids) }, "Cofnij");
     return h(
@@ -741,6 +780,8 @@ class ObowiazkiDomowePanel extends HTMLElement {
             `+${c.points} pkt`,
             c.penalty && `−${c.penalty} pkt za niezrobienie`,
             when(c),
+            c.part === "morning" && "rano",
+            c.part === "evening" && "wieczorem",
             c.children.map((id) => this._child(id).name).join(", ") || "nikt nie jest przypisany",
             c.children.length > 1 && (c.shared ? "wspólne" : "każde osobno"),
             c.auto_approve && "bez zatwierdzania",
@@ -921,6 +962,34 @@ class ObowiazkiDomowePanel extends HTMLElement {
         }),
         "Saldo punktów może spaść poniżej zera",
       ),
+      h("h3", {}, "Pory dnia"),
+      h(
+        "div",
+        { class: "item" },
+        h(
+          "div",
+          { class: "grow" },
+          `Rano do ${this._state.settings.morning_until}, wieczorem od ${this._state.settings.evening_from}`,
+          h("div", { class: "muted" }, "Do kiedy dziecko może zgłosić zadania poranne i od kiedy wieczorne."),
+        ),
+        h(
+          "button",
+          {
+            class: "btn",
+            onclick: () =>
+              this._form(
+                "Pory dnia",
+                [
+                  { key: "morning_until", label: "Zadania poranne do", type: "time", required: true },
+                  { key: "evening_from", label: "Zadania wieczorne od", type: "time", required: true },
+                ],
+                { morning_until: this._state.settings.morning_until, evening_from: this._state.settings.evening_from },
+                (v) => this._send("save_settings", v),
+              ),
+          },
+          "Zmień",
+        ),
+      ),
       h(
         "p",
         { class: "muted" },
@@ -992,6 +1061,17 @@ class ObowiazkiDomowePanel extends HTMLElement {
         },
         { key: "due_date", label: "Termin (opcjonalnie)", type: "date", show: (v) => v.schedule === "once" },
         {
+          key: "part",
+          label: "Pora dnia",
+          type: "select",
+          options: [
+            ["any", "Kiedykolwiek w ciągu dnia"],
+            ["morning", `Rano, do ${this._state.settings.morning_until}`],
+            ["evening", `Wieczorem, od ${this._state.settings.evening_from}`],
+          ],
+          hint: "Dziecko zgłosi takie zadanie tylko o tej porze. Godziny zmienisz w Ustawieniach. Mycie zębów rano i wieczorem to dwa osobne zadania.",
+        },
+        {
           key: "separate",
           label: "Każde dziecko robi to zadanie osobno",
           type: "checkbox",
@@ -1016,6 +1096,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
         schedule: "daily",
         weekdays: [],
         due_date: null,
+        part: "any",
         auto_approve: false,
         deduct_unapproved: false,
         ...chore,

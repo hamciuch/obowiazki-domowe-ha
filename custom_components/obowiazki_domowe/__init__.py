@@ -11,11 +11,12 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
-from .const import DOMAIN, PANEL_URL, STATIC_URL
+from .const import DOMAIN, PANEL_URL, SIGNAL_UPDATE, STATIC_URL
 from .manager import ChoresManager
 from .services import async_register_services
 from .websocket import async_register_websocket
@@ -49,9 +50,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChoresConfigEntry) -> bo
     def midnight(_now: datetime) -> None:
         manager.rollover()
 
+    @callback
+    def part_of_day(now: datetime) -> None:
+        # O granicy rana i wieczoru zmienia się, które zadania można zgłosić.
+        settings = manager.data["settings"]
+        if now.strftime("%H:%M") in (
+            settings["morning_until"],
+            settings["evening_from"],
+        ):
+            async_dispatcher_send(hass, SIGNAL_UPDATE)
+
     entry.async_on_unload(
         async_track_time_change(hass, midnight, hour=0, minute=0, second=0)
     )
+    entry.async_on_unload(async_track_time_change(hass, part_of_day, second=0))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     await panel_custom.async_register_panel(

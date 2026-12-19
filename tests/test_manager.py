@@ -74,7 +74,7 @@ async def test_penalty_and_negative_balance(manager, kids, add_chore, freezer):
     next_day(manager, freezer, 3)
     assert child["points"] == 0
     assert status(manager, kids[0]) == ["todo"]
-    manager.save_settings(True)
+    manager.save_settings(allow_negative=True)
     next_day(manager, freezer, 4)
     assert child["points"] == -4
     manager.rollover()
@@ -569,3 +569,67 @@ async def test_never_approved_twice(manager, kids, freezer, seed):
                 e["points"] for e in manager.data["log"] if e["child_id"] == child["id"]
             )
             assert logged == child["points"]
+
+
+async def test_part_of_day(manager, kids, add_chore, freezer):
+    """Zadanie poranne dziecko zgłasza rano, a wieczorne wieczorem."""
+    morning = add_chore(name="Ścielenie łóżka", part="morning")
+    evening = add_chore(name="Mycie zębów", part="evening")
+    anytime = add_chore(name="Zmywarka")
+    freezer.move_to("2026-12-02 06:30:00+00:00")  # 7:30 w Warszawie
+    items = {i["name"]: i for i in manager.today_items(kids[0])}
+    assert items["Ścielenie łóżka"]["available"] is True
+    assert items["Mycie zębów"]["available"] is False
+    assert items["Mycie zębów"]["part_hint"] == "wieczorem, od 17:00"
+    manager.claim([kids[0]], morning)
+    with pytest.raises(ChoresError, match="wieczorem, od 17:00"):
+        manager.claim([kids[0]], evening)
+    freezer.move_to("2026-12-02 16:00:00+00:00")  # 17:00
+    with pytest.raises(ChoresError, match="rano, do 12:00"):
+        manager.claim(
+            [kids[1]], add_chore(name="Śniadanie", part="morning", children=[kids[1]])
+        )
+    manager.claim([kids[0]], evening)
+    manager.claim([kids[0]], anytime)
+    assert status(manager, kids[0]) == ["pending"] * 3
+
+
+async def test_parent_claims_any_time(manager, kids, add_chore):
+    """Rodzic może zgłosić zadanie poranne także po południu."""
+    morning = add_chore(part="morning")
+    with pytest.raises(ChoresError):
+        manager.claim([kids[0]], morning)
+    manager.claim([kids[0]], morning, anytime=True)
+    assert status(manager, kids[0]) == ["pending"]
+
+
+async def test_part_of_day_settings(manager, kids, add_chore, freezer):
+    """Godziny rana i wieczoru ustawia rodzic."""
+    evening = add_chore(part="evening")
+    manager.save_settings(evening_from="11:30")
+    assert manager.data["settings"]["morning_until"] == "12:00"
+    assert manager.data["settings"]["allow_negative"] is False
+    manager.claim([kids[0]], evening)
+    with pytest.raises(ChoresError):
+        manager.save_settings(morning_until="25:00")
+    with pytest.raises(ChoresError):
+        manager.save_item("chores", {**manager.data["chores"][evening], "part": "noc"})
+
+
+async def test_old_chores_any_time(hass, hass_storage, manager, kids, add_chore):
+    """Zadania sprzed 0.5.0 można zgłaszać o każdej porze."""
+    chore = add_chore()
+    await manager.async_save()
+    stored = hass_storage[DOMAIN]
+    stored["minor_version"] = 3
+    stored["data"]["chores"][chore].pop("part")
+    stored["data"]["settings"] = {"allow_negative": True}
+    loaded = ChoresManager(hass)
+    await loaded.async_load()
+    assert loaded.data["chores"][chore]["part"] == "any"
+    assert loaded.data["settings"] == {
+        "allow_negative": True,
+        "morning_until": "12:00",
+        "evening_from": "17:00",
+    }
+    loaded.claim([kids[0]], chore)

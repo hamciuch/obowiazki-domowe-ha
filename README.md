@@ -42,6 +42,7 @@ Zakładka **Dziennik** pokazuje dzień po dniu, co, kto i kiedy zrobił: godzin�
 - Jedno dziecko dostaje pełne punkty. Gdy dzieci robią zadanie razem, każde dostaje 75% punktów, zaokrąglone do całości (10 pkt to po 8 pkt).
 - Jeśli nikt nie zrobi zadania wspólnego, punkty tracą wszystkie przypisane dzieci.
 - Jeśli każde dziecko ma zrobić to samo u siebie, na przykład pościelić łóżko, zaznacz w zadaniu **Każde dziecko robi to zadanie osobno**.
+- Zadanie może mieć porę dnia: **rano** (domyślnie do 12:00) albo **wieczorem** (domyślnie od 17:00). Dziecko zgłosi je tylko o tej porze, a w panelu zadania są podzielone na rano, w ciągu dnia i wieczorem. Rodzic może zgłosić je o każdej porze. Godziny zmienisz w zakładce **Ustawienia**. Mycie zębów rano i wieczorem dodaj jako dwa osobne zadania.
 - Zadanie jednorazowe bez terminu nigdy nie odejmuje punktów.
 - Jeśli Home Assistant był wyłączony przez całe dni, te dni nie powodują kar.
 - Prośba o nagrodę od razu rezerwuje punkty. Po odmowie punkty wracają.

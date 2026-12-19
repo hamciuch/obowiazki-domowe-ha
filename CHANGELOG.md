@@ -1,7 +1,8 @@
 # Zmiany
 
-## 0.4.1
+## 0.5.0
 
+- Pora dnia w zadaniu: rano, wieczorem albo kiedykolwiek. Zadanie poranne dziecko zgłasza do 12:00, a wieczorne od 17:00; godziny zmienia się w Ustawieniach. Rodzic może zgłosić zadanie o każdej porze. W panelu zadania są podzielone na rano, w ciągu dnia i wieczorem.
 - Dziennik pokazuje zadanie zrobione wspólnie jako jeden wiersz z imionami wszystkich dzieci, zamiast osobnego, takiego samego wiersza dla każdego dziecka.
 - Zdarzenie `obowiazki_domowe_event` ma nowe pola `together` (imiona dzieci, które robiły zadanie razem) i `lead` (`true` tylko w jednym zdarzeniu z grupy). Przykładowe powiadomienie z README przychodzi teraz raz na wspólne zadanie, a nie raz na każde dziecko.
 - W „Do zatwierdzenia” kliknięcie „Zatwierdź” blokuje też „Odrzuć” (i odwrotnie), dopóki HA nie odpowie.

@@ -11,6 +11,7 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 
 def state(hass, unique_id):
@@ -187,3 +188,39 @@ async def test_panel_file(hass, entry, hass_client_no_auth):
     client = await hass_client_no_auth()
     response = await client.get(f"/{DOMAIN}_static/panel.js")
     assert response.status == 200
+
+
+async def test_websocket_part_of_day(
+    hass, manager, kids, add_chore, hass_ws_client, hass_read_only_access_token
+):
+    """Po 12:00 dziecko nie zgłosi zadania porannego, a rodzic tak."""
+    morning = add_chore(part="morning")
+    child = await hass_ws_client(hass, hass_read_only_access_token)
+    await child.send_json_auto_id(
+        {"type": f"{DOMAIN}/claim", "child_ids": [kids[0]], "chore_id": morning}
+    )
+    assert "rano, do 12:00" in (await child.receive_json())["error"]["message"]
+    parent = await hass_ws_client(hass)
+    await parent.send_json_auto_id(
+        {"type": f"{DOMAIN}/claim", "child_ids": [kids[0]], "chore_id": morning}
+    )
+    assert (await parent.receive_json())["success"]
+    await parent.send_json_auto_id(
+        {"type": f"{DOMAIN}/save_settings", "morning_until": "13:15"}
+    )
+    assert (await parent.receive_json())["success"]
+    assert manager.data["settings"]["morning_until"] == "13:15"
+
+
+async def test_panel_refreshes_at_part_of_day(hass, manager, freezer):
+    """O godzinie granicy rana panel dostaje nowy stan bez czyjegoś kliknięcia."""
+    updates = []
+    async_dispatcher_connect(hass, f"{DOMAIN}_update", lambda: updates.append(1))
+    freezer.move_to("2026-12-02 11:30:00+00:00")  # 12:30, nic się nie zmienia
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert updates == []
+    freezer.move_to("2026-12-02 16:00:00+00:00")  # 17:00, początek wieczoru
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert updates
