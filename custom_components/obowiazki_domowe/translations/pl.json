@@ -1,0 +1,55 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Obowiązki domowe",
+        "description": "Po dodaniu integracji w bocznym menu pojawi się panel Obowiązki. Tam dodasz dzieci, zadania i nagrody."
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "points": { "name": "Punkty" },
+      "money": { "name": "Kieszonkowe" },
+      "screen_time": { "name": "Czas przed ekranem" },
+      "chores_left": { "name": "Zadania do zrobienia" },
+      "pending": { "name": "Do zatwierdzenia" }
+    }
+  },
+  "services": {
+    "add_points": {
+      "name": "Dodaj lub odejmij punkty",
+      "description": "Zmienia saldo punktów dziecka.",
+      "fields": {
+        "child": { "name": "Dziecko", "description": "Imię dziecka wpisane w panelu." },
+        "points": { "name": "Punkty", "description": "Liczba ujemna odejmuje punkty." },
+        "reason": { "name": "Powód", "description": "Tekst widoczny w historii." }
+      }
+    },
+    "complete_chore": {
+      "name": "Zgłoś wykonanie zadania",
+      "description": "Oznacza dzisiejsze zadanie jako wykonane.",
+      "fields": {
+        "child": { "name": "Dziecko", "description": "Imię dziecka wpisane w panelu." },
+        "chore": { "name": "Zadanie", "description": "Nazwa zadania wpisana w panelu." },
+        "approve": { "name": "Od razu zatwierdź", "description": "Przyznaje punkty bez decyzji rodzica." }
+      }
+    },
+    "pay_money": {
+      "name": "Odnotuj wypłatę kieszonkowego",
+      "description": "Odejmuje wypłaconą kwotę od salda dziecka.",
+      "fields": {
+        "child": { "name": "Dziecko", "description": "Imię dziecka wpisane w panelu." },
+        "amount": { "name": "Kwota", "description": "Wypłacona kwota." }
+      }
+    },
+    "use_screen_time": {
+      "name": "Odejmij czas przed ekranem",
+      "description": "Odejmuje wykorzystane minuty od salda dziecka.",
+      "fields": {
+        "child": { "name": "Dziecko", "description": "Imię dziecka wpisane w panelu." },
+        "minutes": { "name": "Minuty", "description": "Liczba wykorzystanych minut." }
+      }
+    }
+  }
+}

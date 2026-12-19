@@ -1,0 +1,567 @@
+"""Dane i zasady: dzieci, obowiązki, punkty i nagrody."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any
+from uuid import uuid4
+
+import voluptuous as vol
+
+from homeassistant.auth.models import User
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .const import APPROVED, DOMAIN, EVENT, MISSED, NO_DUE, PENDING, SIGNAL_UPDATE
+
+LOG_LIMIT = 500
+LOG_SHOWN = 100
+KEEP_DAYS = 60
+
+
+class ChoresError(ServiceValidationError):
+    """Błąd, którego treść można pokazać użytkownikowi."""
+
+
+def _iso_date(value: Any) -> str:
+    try:
+        return date.fromisoformat(value).isoformat()
+    except (TypeError, ValueError) as err:
+        raise vol.Invalid("nieprawidłowa data") from err
+
+
+_TEXT = vol.All(str, vol.Strip, vol.Length(min=1, max=80))
+_EMOJI = vol.All(str, vol.Strip, vol.Length(max=16))
+_POINTS = vol.All(int, vol.Range(min=0, max=100000))
+
+SCHEMAS: dict[str, vol.Schema] = {
+    "children": vol.Schema(
+        {
+            vol.Optional("id"): str,
+            vol.Required("name"): _TEXT,
+            vol.Optional("age", default=None): vol.Any(
+                None, vol.All(int, vol.Range(min=0, max=99))
+            ),
+            vol.Optional("emoji", default=""): _EMOJI,
+            vol.Optional("user_id", default=None): vol.Any(None, str),
+        }
+    ),
+    "chores": vol.Schema(
+        {
+            vol.Optional("id"): str,
+            vol.Required("name"): _TEXT,
+            vol.Optional("emoji", default=""): _EMOJI,
+            vol.Required("points"): _POINTS,
+            vol.Optional("penalty", default=0): _POINTS,
+            vol.Required("children"): vol.All([str], vol.Length(min=1)),
+            vol.Optional("shared", default=False): bool,
+            vol.Optional("auto_approve", default=False): bool,
+            vol.Required("schedule"): vol.In(["daily", "weekly", "once"]),
+            vol.Optional("weekdays", default=list): [
+                vol.All(int, vol.Range(min=0, max=6))
+            ],
+            vol.Optional("due_date", default=None): vol.Any(None, _iso_date),
+        }
+    ),
+    "rewards": vol.Schema(
+        {
+            vol.Optional("id"): str,
+            vol.Required("name"): _TEXT,
+            vol.Optional("emoji", default=""): _EMOJI,
+            vol.Required("kind"): vol.In(["money", "screen_time", "other"]),
+            vol.Required("cost"): vol.All(int, vol.Range(min=1, max=100000)),
+            vol.Optional("amount", default=0): vol.All(
+                vol.Coerce(float), vol.Range(min=0, max=100000)
+            ),
+        }
+    ),
+}
+
+
+def open_period(chore: dict[str, Any], day: date) -> str | None:
+    """Zwróć okres, w którym zadanie można wykonać danego dnia."""
+    if chore["schedule"] == "daily":
+        return day.isoformat()
+    if chore["schedule"] == "weekly":
+        return day.isoformat() if day.weekday() in chore["weekdays"] else None
+    due = chore["due_date"]
+    if due is None:
+        return NO_DUE
+    return due if due >= day.isoformat() else None
+
+
+class ChoresManager:
+    """Jedyne miejsce, które zmienia dane integracji."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Przygotuj pusty stan."""
+        self.hass = hass
+        self._store: Store[dict[str, Any]] = Store(hass, 1, DOMAIN)
+        self.data: dict[str, Any] = {
+            "day": None,
+            "settings": {"allow_negative": False},
+            "children": {},
+            "chores": {},
+            "rewards": {},
+            "records": {},
+            "redemptions": {},
+            "log": [],
+        }
+
+    async def async_load(self) -> None:
+        """Wczytaj dane i rozlicz dzień, w którym HA ostatnio działał."""
+        if stored := await self._store.async_load():
+            self.data.update(stored)
+        self.rollover()
+
+    async def async_save(self) -> None:
+        """Zapisz dane natychmiast."""
+        await self._store.async_save(self.data)
+
+    async def async_remove(self) -> None:
+        """Usuń zapisane dane."""
+        await self._store.async_remove()
+
+    # --- pomocnicze ---
+
+    @property
+    def today(self) -> date:
+        """Dzisiejsza data w strefie czasowej HA."""
+        return dt_util.now().date()
+
+    @callback
+    def _changed(self) -> None:
+        self._store.async_delay_save(lambda: self.data, 1)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
+    def _get(self, collection: str, item_id: str) -> dict[str, Any]:
+        try:
+            return self.data[collection][item_id]
+        except KeyError:
+            raise ChoresError("Nie znaleziono tej pozycji. Odśwież panel.") from None
+
+    def find(self, collection: str, name_or_id: str) -> str:
+        """Znajdź id po id albo po nazwie (dla akcji HA)."""
+        items = self.data[collection]
+        if name_or_id in items:
+            return name_or_id
+        wanted = name_or_id.strip().casefold()
+        found = [i for i, item in items.items() if item["name"].casefold() == wanted]
+        if len(found) != 1:
+            problem = "Jest kilka pozycji o nazwie" if found else "Nie znaleziono"
+            raise ChoresError(f"{problem}: {name_or_id}")
+        return found[0]
+
+    def _entry(
+        self,
+        child: dict[str, Any],
+        kind: str,
+        text: str,
+        *,
+        points: int = 0,
+        money: float = 0,
+        minutes: int = 0,
+    ) -> None:
+        """Zmień salda dziecka, dopisz historię i wyślij zdarzenie."""
+        if points < 0 and not self.data["settings"]["allow_negative"]:
+            points = -min(-points, max(child["points"], 0))
+        child["points"] += points
+        child["money"] = round(child["money"] + money, 2)
+        child["screen_minutes"] += minutes
+        self.data["log"].append(
+            {
+                "at": dt_util.utcnow().isoformat(),
+                "child_id": child["id"],
+                "kind": kind,
+                "text": text,
+                "points": points,
+                "money": money,
+                "minutes": minutes,
+            }
+        )
+        del self.data["log"][:-LOG_LIMIT]
+        self.hass.bus.async_fire(
+            EVENT,
+            {
+                "type": kind,
+                "child_id": child["id"],
+                "child": child["name"],
+                "name": text,
+                "points": points,
+                "balance": child["points"],
+            },
+        )
+
+    # --- zmiana dnia ---
+
+    @callback
+    def rollover(self) -> None:
+        """Rozlicz poprzedni dzień, jeśli data się zmieniła.
+
+        Dni, w których HA w ogóle nie działał, są pomijane, żeby dzieci
+        nie traciły punktów za zadania, których nie mogły zgłosić.
+        """
+        today = self.today.isoformat()
+        previous = self.data["day"]
+        if previous == today:
+            return
+        if previous is not None and previous < today:
+            self._settle(date.fromisoformat(previous))
+        self.data["day"] = today
+        limit = (self.today - timedelta(days=KEEP_DAYS)).isoformat()
+        self.data["records"] = {
+            key: rec
+            for key, rec in self.data["records"].items()
+            if rec["status"] == PENDING
+            or rec["period"] == NO_DUE
+            or rec["period"] >= limit
+        }
+        self._changed()
+
+    def _settle(self, day: date) -> None:
+        for chore in self.data["chores"].values():
+            period = open_period(chore, day)
+            if period != day.isoformat():
+                continue
+            if chore["shared"] and self._taken_by(chore, period):
+                continue
+            for child_id in chore["children"]:
+                if self._key(chore, period, child_id) not in self.data["records"]:
+                    self._miss(chore, period, child_id)
+
+    def _miss(self, chore: dict[str, Any], period: str, child_id: str) -> None:
+        self.data["records"][self._key(chore, period, child_id)] = {
+            "chore_id": chore["id"],
+            "child_id": child_id,
+            "period": period,
+            "status": MISSED,
+            "date": period,
+            "points": 0,
+        }
+        self._entry(
+            self.data["children"][child_id],
+            "chore_missed",
+            chore["name"],
+            points=-chore["penalty"],
+        )
+
+    @staticmethod
+    def _key(chore: dict[str, Any], period: str | None, child_id: str) -> str:
+        return f"{chore['id']}|{period}|{child_id}"
+
+    def _taken_by(self, chore: dict[str, Any], period: str) -> str | None:
+        """Kto zgłosił lub wykonał zadanie wspólne."""
+        for rec in self.data["records"].values():
+            if (
+                rec["chore_id"] == chore["id"]
+                and rec["period"] == period
+                and rec["status"] != MISSED
+            ):
+                return rec["child_id"]
+        return None
+
+    # --- obowiązki ---
+
+    @callback
+    def claim(self, child_id: str, chore_id: str, *, approve: bool = False) -> None:
+        """Zgłoś wykonanie zadania."""
+        self.rollover()
+        child = self._get("children", child_id)
+        chore = self._get("chores", chore_id)
+        period = open_period(chore, self.today)
+        if child_id not in chore["children"] or period is None:
+            raise ChoresError("To zadanie nie jest dziś do zrobienia.")
+        key = self._key(chore, period, child_id)
+        if key in self.data["records"] or (
+            chore["shared"] and self._taken_by(chore, period)
+        ):
+            raise ChoresError("To zadanie jest już zgłoszone.")
+        record = self.data["records"][key] = {
+            "chore_id": chore_id,
+            "child_id": child_id,
+            "period": period,
+            "status": PENDING,
+            "date": self.today.isoformat(),
+            "points": chore["points"],
+        }
+        if approve or chore["auto_approve"]:
+            self._approve(record)
+        else:
+            self._entry(child, "chore_claimed", chore["name"])
+        self._changed()
+
+    def _approve(self, record: dict[str, Any]) -> None:
+        record["status"] = APPROVED
+        record["date"] = self.today.isoformat()
+        self._entry(
+            self.data["children"][record["child_id"]],
+            "chore_approved",
+            self.data["chores"][record["chore_id"]]["name"],
+            points=record["points"],
+        )
+
+    @callback
+    def unclaim(self, child_id: str, chore_id: str) -> None:
+        """Wycofaj zgłoszenie, zanim rodzic je sprawdzi."""
+        self.rollover()
+        chore = self._get("chores", chore_id)
+        key = self._key(chore, open_period(chore, self.today), child_id)
+        record = self.data["records"].get(key)
+        if record is None or record["status"] != PENDING:
+            raise ChoresError("Tego zgłoszenia nie można już wycofać.")
+        del self.data["records"][key]
+        self._changed()
+
+    @callback
+    def review_chore(self, key: str, approve: bool) -> None:
+        """Zatwierdź albo odrzuć zgłoszenie dziecka."""
+        self.rollover()
+        record = self._get("records", key)
+        if record["status"] != PENDING:
+            raise ChoresError("To zgłoszenie jest już sprawdzone.")
+        chore = self._get("chores", record["chore_id"])
+        if approve:
+            self._approve(record)
+        elif open_period(chore, self.today) == record["period"]:
+            # Jest jeszcze czas na poprawkę, więc zadanie wraca na listę.
+            del self.data["records"][key]
+            self._entry(
+                self._get("children", record["child_id"]),
+                "chore_rejected",
+                chore["name"],
+            )
+        else:
+            self._miss(chore, record["period"], record["child_id"])
+        self._changed()
+
+    # --- nagrody i salda ---
+
+    @callback
+    def redeem(self, child_id: str, reward_id: str) -> None:
+        """Poproś o nagrodę; punkty są od razu rezerwowane."""
+        self.rollover()
+        child = self._get("children", child_id)
+        reward = self._get("rewards", reward_id)
+        if child["points"] < reward["cost"]:
+            raise ChoresError("Za mało punktów na tę nagrodę.")
+        request_id = uuid4().hex
+        self.data["redemptions"][request_id] = {
+            **reward,
+            "id": request_id,
+            "child_id": child_id,
+        }
+        self._entry(child, "reward_requested", reward["name"], points=-reward["cost"])
+        self._changed()
+
+    @callback
+    def review_reward(self, request_id: str, approve: bool) -> None:
+        """Przyznaj nagrodę albo oddaj punkty."""
+        self.rollover()
+        request = self._get("redemptions", request_id)
+        child = self._get("children", request["child_id"])
+        del self.data["redemptions"][request_id]
+        if approve:
+            kind, amount = request["kind"], request["amount"]
+            self._entry(
+                child,
+                "reward_approved",
+                request["name"],
+                money=amount if kind == "money" else 0,
+                minutes=int(amount) if kind == "screen_time" else 0,
+            )
+        else:
+            self._entry(
+                child, "reward_rejected", request["name"], points=request["cost"]
+            )
+        self._changed()
+
+    @callback
+    def adjust_points(self, child_id: str, points: int, reason: str) -> None:
+        """Ręcznie dodaj albo odejmij punkty."""
+        self.rollover()
+        child = self._get("children", child_id)
+        self._entry(child, "points_adjusted", reason or "Korekta", points=points)
+        self._changed()
+
+    @callback
+    def pay_money(self, child_id: str, amount: float) -> None:
+        """Odnotuj wypłatę kieszonkowego."""
+        self.rollover()
+        child = self._get("children", child_id)
+        amount = round(amount, 2)
+        if not 0 < amount <= child["money"]:
+            raise ChoresError("Kwota musi być większa od zera i nie większa niż saldo.")
+        self._entry(child, "money_paid", "Wypłata kieszonkowego", money=-amount)
+        self._changed()
+
+    @callback
+    def use_screen_time(self, child_id: str, minutes: int) -> None:
+        """Odejmij wykorzystany czas przed ekranem."""
+        self.rollover()
+        child = self._get("children", child_id)
+        if not 0 < minutes <= child["screen_minutes"]:
+            raise ChoresError(
+                "Liczba minut musi być większa od zera i nie większa niż saldo."
+            )
+        self._entry(
+            child, "screen_time_used", "Wykorzystany czas ekranu", minutes=-minutes
+        )
+        self._changed()
+
+    # --- zarządzanie ---
+
+    @callback
+    def save_item(self, collection: str, item: dict[str, Any]) -> str:
+        """Dodaj albo zmień dziecko, obowiązek lub nagrodę."""
+        self.rollover()
+        try:
+            item = SCHEMAS[collection](item)
+        except vol.Invalid as err:
+            raise ChoresError(f"Sprawdź pola formularza: {err}") from err
+        if collection == "chores":
+            item["children"] = list(dict.fromkeys(item["children"]))
+            for child_id in item["children"]:
+                self._get("children", child_id)
+            if item["schedule"] == "weekly" and not item["weekdays"]:
+                raise ChoresError("Wybierz przynajmniej jeden dzień tygodnia.")
+        if collection == "rewards" and item["kind"] != "other":
+            if not item["amount"]:
+                raise ChoresError("Podaj kwotę albo liczbę minut.")
+            if item["kind"] == "screen_time" and item["amount"] % 1:
+                raise ChoresError("Liczba minut musi być całkowita.")
+        if "id" in item:
+            self._get(collection, item["id"]).update(item)
+        else:
+            item["id"] = uuid4().hex
+            if collection == "children":
+                item.update(points=0, money=0.0, screen_minutes=0)
+            self.data[collection][item["id"]] = item
+        self._changed()
+        return item["id"]
+
+    @callback
+    def delete_item(self, collection: str, item_id: str) -> None:
+        """Usuń pozycję razem z tym, co od niej zależy."""
+        self.rollover()
+        self._get(collection, item_id)
+        del self.data[collection][item_id]
+        field = {"children": "child_id", "chores": "chore_id"}.get(collection)
+        if field:
+            self.data["records"] = {
+                key: rec
+                for key, rec in self.data["records"].items()
+                if rec[field] != item_id
+            }
+        if collection == "children":
+            for chore in self.data["chores"].values():
+                chore["children"] = [c for c in chore["children"] if c != item_id]
+            self.data["redemptions"] = {
+                key: req
+                for key, req in self.data["redemptions"].items()
+                if req["child_id"] != item_id
+            }
+            self.data["log"] = [
+                entry for entry in self.data["log"] if entry["child_id"] != item_id
+            ]
+        self._changed()
+
+    @callback
+    def save_settings(self, allow_negative: bool) -> None:
+        """Zapisz ustawienia."""
+        self.data["settings"]["allow_negative"] = allow_negative
+        self._changed()
+
+    # --- odczyt ---
+
+    def today_items(self, child_id: str) -> list[dict[str, Any]]:
+        """Lista dzisiejszych zadań dziecka."""
+        today = self.today
+        items = []
+        for chore in self.data["chores"].values():
+            period = open_period(chore, today)
+            if child_id not in chore["children"] or period is None:
+                continue
+            once = chore["schedule"] == "once"
+            record = self.data["records"].get(self._key(chore, period, child_id))
+            status = record["status"] if record else "todo"
+            taken_by = None
+            if record is None and chore["shared"]:
+                if other := self._taken_by(chore, period):
+                    status = "taken"
+                    taken_by = self.data["children"][other]["name"]
+            if once and status == APPROVED and record["date"] != today.isoformat():
+                continue
+            items.append(
+                {
+                    "chore_id": chore["id"],
+                    "name": chore["name"],
+                    "emoji": chore["emoji"],
+                    "points": record["points"] if record else chore["points"],
+                    "penalty": chore["penalty"],
+                    "shared": chore["shared"],
+                    "due_date": chore["due_date"] if once else None,
+                    "status": status,
+                    "taken_by": taken_by,
+                }
+            )
+        return items
+
+    def pending_count(self) -> int:
+        """Liczba spraw czekających na rodzica."""
+        return len(self.data["redemptions"]) + sum(
+            rec["status"] == PENDING for rec in self.data["records"].values()
+        )
+
+    def visible_children(self, user: User) -> list[str]:
+        """Dziecko z własnym kontem widzi tylko siebie."""
+        children = self.data["children"]
+        if user.is_admin:
+            return list(children)
+        own = [i for i, child in children.items() if child["user_id"] == user.id]
+        return own or list(children)
+
+    def snapshot(self, user: User) -> dict[str, Any]:
+        """Stan panelu dla konkretnego użytkownika."""
+        data = self.data
+        visible = self.visible_children(user)
+        result = {
+            "is_admin": user.is_admin,
+            "currency": self.hass.config.currency,
+            "children": [
+                {
+                    **{
+                        key: value
+                        for key, value in data["children"][child_id].items()
+                        if key != "user_id" or user.is_admin
+                    },
+                    "today": self.today_items(child_id),
+                }
+                for child_id in visible
+            ],
+            "rewards": sorted(data["rewards"].values(), key=lambda r: r["cost"]),
+            "redemptions": [
+                req
+                for req in data["redemptions"].values()
+                if req["child_id"] in visible
+            ],
+            "log": [
+                entry for entry in reversed(data["log"]) if entry["child_id"] in visible
+            ][:LOG_SHOWN],
+        }
+        if user.is_admin:
+            result["chores"] = list(data["chores"].values())
+            result["settings"] = data["settings"]
+            result["claims"] = [
+                {
+                    **rec,
+                    "key": key,
+                    "name": data["chores"][rec["chore_id"]]["name"],
+                    "emoji": data["chores"][rec["chore_id"]]["emoji"],
+                }
+                for key, rec in data["records"].items()
+                if rec["status"] == PENDING
+            ]
+        return result

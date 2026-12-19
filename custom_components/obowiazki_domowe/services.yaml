@@ -1,0 +1,50 @@
+add_points:
+  fields:
+    child: &child
+      required: true
+      selector:
+        text:
+    points:
+      required: true
+      example: 10
+      selector:
+        number:
+          min: -1000
+          max: 1000
+          mode: box
+    reason:
+      selector:
+        text:
+complete_chore:
+  fields:
+    child: *child
+    chore:
+      required: true
+      selector:
+        text:
+    approve:
+      default: false
+      selector:
+        boolean:
+pay_money:
+  fields:
+    child: *child
+    amount:
+      required: true
+      selector:
+        number:
+          min: 0.01
+          max: 10000
+          step: 0.01
+          mode: box
+use_screen_time:
+  fields:
+    child: *child
+    minutes:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 1440
+          mode: box
+          unit_of_measurement: min

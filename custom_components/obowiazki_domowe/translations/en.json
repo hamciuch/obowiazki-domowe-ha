@@ -1,0 +1,55 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Household chores",
+        "description": "After setup, a chores panel appears in the sidebar. Add children, chores and rewards there."
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "points": { "name": "Points" },
+      "money": { "name": "Pocket money" },
+      "screen_time": { "name": "Screen time" },
+      "chores_left": { "name": "Chores left" },
+      "pending": { "name": "Waiting for approval" }
+    }
+  },
+  "services": {
+    "add_points": {
+      "name": "Add or remove points",
+      "description": "Changes a child's point balance.",
+      "fields": {
+        "child": { "name": "Child", "description": "The child's name as entered in the panel." },
+        "points": { "name": "Points", "description": "A negative number removes points." },
+        "reason": { "name": "Reason", "description": "Text shown in the history." }
+      }
+    },
+    "complete_chore": {
+      "name": "Report a chore as done",
+      "description": "Marks one of today's chores as done.",
+      "fields": {
+        "child": { "name": "Child", "description": "The child's name as entered in the panel." },
+        "chore": { "name": "Chore", "description": "The chore's name as entered in the panel." },
+        "approve": { "name": "Approve right away", "description": "Awards the points without a parent's review." }
+      }
+    },
+    "pay_money": {
+      "name": "Record a pocket money payout",
+      "description": "Subtracts the paid amount from the child's balance.",
+      "fields": {
+        "child": { "name": "Child", "description": "The child's name as entered in the panel." },
+        "amount": { "name": "Amount", "description": "The amount paid out." }
+      }
+    },
+    "use_screen_time": {
+      "name": "Use screen time",
+      "description": "Subtracts used minutes from the child's balance.",
+      "fields": {
+        "child": { "name": "Child", "description": "The child's name as entered in the panel." },
+        "minutes": { "name": "Minutes", "description": "The number of minutes used." }
+      }
+    }
+  }
+}

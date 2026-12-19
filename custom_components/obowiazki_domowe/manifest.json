@@ -1,0 +1,14 @@
+{
+  "domain": "obowiazki_domowe",
+  "name": "Obowiązki domowe",
+  "codeowners": ["@hamciuch"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
+  "documentation": "http://192.168.23.16:3000/Marek/Obowiazki-domowe",
+  "integration_type": "hub",
+  "iot_class": "calculated",
+  "issue_tracker": "http://192.168.23.16:3000/Marek/Obowiazki-domowe/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}
