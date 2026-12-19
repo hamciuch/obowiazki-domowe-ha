@@ -135,6 +135,10 @@ async def test_websocket_permissions(
     for command, data in (
         ("adjust_points", {"child_id": kids[0], "points": 100}),
         ("review_chore", {"key": next(iter(manager.data["records"])), "approve": True}),
+        (
+            "restore",
+            {"child_ids": [kids[0]], "chore_id": chore, "period": "2026-12-01"},
+        ),
         ("delete_item", {"collection": "children", "item_id": kids[1]}),
         ("save_settings", {"allow_negative": True}),
     ):

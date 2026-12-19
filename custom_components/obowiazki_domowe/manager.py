@@ -20,6 +20,8 @@ from .const import APPROVED, DOMAIN, EVENT, MISSED, NO_DUE, PENDING, SIGNAL_UPDA
 LOG_LIMIT = 500
 LOG_SHOWN = 100
 KEEP_DAYS = 60
+# Przez ile dni rodzic może uznać niezrobione zadanie.
+RESTORE_DAYS = 7
 # Ile procent punktów dostaje każde dziecko, gdy robią zadanie razem.
 TOGETHER_PERCENT = 75
 
@@ -61,6 +63,7 @@ SCHEMAS: dict[str, vol.Schema] = {
             vol.Required("children"): vol.All([str], vol.Length(min=1)),
             vol.Optional("shared", default=False): bool,
             vol.Optional("auto_approve", default=False): bool,
+            vol.Optional("deduct_unapproved", default=False): bool,
             vol.Required("schedule"): vol.In(["daily", "weekly", "once"]),
             vol.Optional("weekdays", default=list): [
                 vol.All(int, vol.Range(min=0, max=6))
@@ -189,8 +192,8 @@ class ChoresManager:
         points: int = 0,
         money: float = 0,
         minutes: int = 0,
-    ) -> None:
-        """Zmień salda dziecka, dopisz historię i wyślij zdarzenie."""
+    ) -> int:
+        """Zmień salda, dopisz historię i zwróć faktyczną zmianę punktów."""
         if points < 0 and not self.data["settings"]["allow_negative"]:
             points = -min(-points, max(child["points"], 0))
         child["points"] += points
@@ -219,6 +222,7 @@ class ChoresManager:
                 "balance": child["points"],
             },
         )
+        return points
 
     # --- zmiana dnia ---
 
@@ -247,18 +251,45 @@ class ChoresManager:
         self._changed()
 
     def _settle(self, day: date) -> None:
+        records = self.data["records"]
         for chore in self.data["chores"].values():
             period = open_period(chore, day)
             if period != day.isoformat():
                 continue
-            if is_joint(chore) and self._claims(chore, period):
+            claims = self._claims(chore, period)
+            if chore.get("deduct_unapproved"):
+                for rec in claims.values():
+                    if rec["status"] == PENDING:
+                        self._deduct(chore, rec, "chore_unapproved")
+            if is_joint(chore) and claims:
                 continue
             for child_id in chore["children"]:
-                if self._key(chore, period, child_id) not in self.data["records"]:
+                if self._key(chore, period, child_id) not in records:
                     self._miss(chore, period, child_id)
 
+    def _deduct(self, chore: dict[str, Any], record: dict[str, Any], kind: str) -> None:
+        """Odejmij punkty i zapamiętaj ile, żeby dało się je oddać."""
+        record["deducted"] = -self._entry(
+            self.data["children"][record["child_id"]],
+            kind,
+            chore["name"],
+            points=-chore["penalty"],
+        )
+
+    def _refund(self, chore: dict[str, Any], record: dict[str, Any]) -> None:
+        """Oddaj punkty odjęte o północy."""
+        if deducted := record.pop("deducted", 0):
+            self._entry(
+                self.data["children"][record["child_id"]],
+                "points_returned",
+                chore["name"],
+                points=deducted,
+            )
+
     def _miss(self, chore: dict[str, Any], period: str, child_id: str) -> None:
-        self.data["records"][self._key(chore, period, child_id)] = {
+        key = self._key(chore, period, child_id)
+        previous = self.data["records"].get(key, {})
+        record = self.data["records"][key] = {
             "chore_id": chore["id"],
             "child_id": child_id,
             "period": period,
@@ -266,12 +297,12 @@ class ChoresManager:
             "date": period,
             "points": 0,
         }
-        self._entry(
-            self.data["children"][child_id],
-            "chore_missed",
-            chore["name"],
-            points=-chore["penalty"],
-        )
+        if "deducted" in previous:
+            # Punkty zostały już odjęte o północy, więc drugi raz nie znikają.
+            record["deducted"] = previous["deducted"]
+            self._entry(self.data["children"][child_id], "chore_missed", chore["name"])
+        else:
+            self._deduct(chore, record, "chore_missed")
 
     @staticmethod
     def _key(chore: dict[str, Any], period: str | None, child_id: str) -> str:
@@ -341,14 +372,64 @@ class ChoresManager:
         self._changed()
 
     def _approve(self, record: dict[str, Any]) -> None:
+        chore = self.data["chores"][record["chore_id"]]
+        self._refund(chore, record)
         record["status"] = APPROVED
         record["date"] = self.today.isoformat()
         self._entry(
             self.data["children"][record["child_id"]],
             "chore_approved",
-            self.data["chores"][record["chore_id"]]["name"],
+            chore["name"],
             points=record["points"],
         )
+
+    def _missed(self, chore: dict[str, Any], period: str) -> list[dict[str, Any]]:
+        """Niezrobione zadania, które rodzic może jeszcze uznać."""
+        oldest = (self.today - timedelta(days=RESTORE_DAYS)).isoformat()
+        return [
+            rec
+            for rec in self.data["records"].values()
+            if rec["chore_id"] == chore["id"]
+            and rec["period"] == period >= oldest
+            and rec["status"] == MISSED
+            and "deducted" in rec
+        ]
+
+    @callback
+    def restore(self, child_ids: list[str], chore_id: str, period: str) -> None:
+        """Uznaj niezrobione zadanie: oddaj odjęte punkty i przyznaj należne."""
+        self.rollover()
+        chore = self._get("chores", chore_id)
+        child_ids = list(dict.fromkeys(child_ids))
+        if not child_ids or not set(child_ids) <= set(chore["children"]):
+            raise ChoresError("Wybierz, kto zrobił zadanie.")
+        joint = is_joint(chore)
+        if len(child_ids) > 1 and not joint:
+            raise ChoresError("To zadanie każde dziecko robi osobno.")
+        missed = [
+            rec
+            for rec in self._missed(chore, period)
+            if joint or rec["child_id"] in child_ids
+        ]
+        if not missed or (joint and self._claims(chore, period)):
+            raise ChoresError("To zadanie jest już rozliczone.")
+        for rec in missed:
+            self._refund(chore, rec)
+            del self.data["records"][self._key(chore, period, rec["child_id"])]
+        points = chore["points"]
+        if len(child_ids) > 1:
+            points = together_points(points)
+        for child_id in child_ids:
+            record = self.data["records"][self._key(chore, period, child_id)] = {
+                "chore_id": chore_id,
+                "child_id": child_id,
+                "period": period,
+                "status": PENDING,
+                "date": period,
+                "points": points,
+            }
+            self._approve(record)
+        self._changed()
 
     @callback
     def unclaim(self, child_id: str, chore_id: str) -> None:
@@ -621,9 +702,44 @@ class ChoresManager:
                     "emoji": chore["emoji"],
                     "points": rec["points"],
                     "date": rec["date"],
+                    "open": open_period(chore, self.today) == rec["period"],
+                    "deducted": sum(r.get("deducted", 0) for r in group.values()),
                 }
             )
         return result
+
+    def missed_items(self) -> list[dict[str, Any]]:
+        """Ostatnio niezrobione zadania, od najnowszych."""
+        result: list[dict[str, Any]] = []
+        for chore in self.data["chores"].values():
+            periods = {
+                rec["period"]
+                for rec in self.data["records"].values()
+                if rec["chore_id"] == chore["id"] and rec["status"] == MISSED
+            }
+            for period in periods:
+                missed = self._missed(chore, period)
+                joint = is_joint(chore)
+                if joint and self._claims(chore, period):
+                    continue
+                for group in [missed] if joint else [[rec] for rec in missed]:
+                    if not group:
+                        continue
+                    result.append(
+                        {
+                            "chore_id": chore["id"],
+                            "period": period,
+                            "joint": joint,
+                            "child_ids": list(chore["children"])
+                            if joint
+                            else [group[0]["child_id"]],
+                            "name": chore["name"],
+                            "emoji": chore["emoji"],
+                            "points": chore["points"],
+                            "deducted": sum(rec["deducted"] for rec in group),
+                        }
+                    )
+        return sorted(result, key=lambda item: item["period"], reverse=True)
 
     def pending_count(self) -> int:
         """Liczba spraw czekających na rodzica."""
@@ -672,4 +788,5 @@ class ChoresManager:
             result["chores"] = list(data["chores"].values())
             result["settings"] = data["settings"]
             result["claims"] = self.pending_claims()
+            result["missed"] = self.missed_items()
         return result

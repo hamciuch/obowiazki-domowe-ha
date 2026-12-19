@@ -7,11 +7,27 @@ const STATUS = {
   approved: "Zrobione",
   missed: "Niezrobione",
 };
+const EMOJI = {
+  children: (
+    "🙂 😀 😎 🤓 🥳 🤩 😇 🤠 👧 👦 🧒 👶 👸 🤴 🧚 🦸 🥷 🧙 🤖 👽 🦊 🐱 🐶 🐰 🐻 🐼 🐨 🐯 🦁 🐸 🐵 🦄 " +
+    "🐧 🦉 🐢 🦖 🐬 🦋 🐝 🐞 ⚽ 🏀 🎮 🎨 🎸 🚀 🌈 ⭐ 🌸 🔥"
+  ).split(" "),
+  chores: (
+    "🧹 🧽 🧼 🪣 🧺 👕 🧦 👟 🛏️ 🛋️ 🚪 🪟 🍽️ 🥣 🍳 🥪 🛒 🗑️ ♻️ 📦 🧸 🧩 📚 🎒 ✏️ 📝 🎹 🪥 🛁 🚿 🚽 🪴 " +
+    "🌻 🍂 ❄️ 🐕 🐈 🐠 🐹 🦜 🚗 🚲 🔧 💡 📬 👶 👵 ⏰ 😴 ✅"
+  ).split(" "),
+  rewards: (
+    "🎁 💰 🪙 💵 🐷 📱 💻 🎮 🕹️ 📺 🎬 🍿 🎧 🎵 🍦 🍕 🍔 🍟 🍫 🍬 🍩 🧁 🥤 🍓 🏊 ⛸️ 🎳 🎡 🎢 🎪 🦁 🏰 " +
+    "🏕️ 🚲 🛴 🛹 ⚽ 🧸 🧩 🪀 🎨 📚 👕 👟 🌙 👯 🎉 🏆 🥇 ⭐"
+  ).split(" "),
+};
 const LOG_LABELS = {
   chore_claimed: "Zgłoszone",
   chore_approved: "Zatwierdzone",
   chore_rejected: "Do poprawki",
   chore_missed: "Niezrobione",
+  chore_unapproved: "Niezatwierdzone do północy",
+  points_returned: "Zwrot odjętych punktów",
   reward_requested: "Prośba o nagrodę",
   reward_approved: "Nagroda przyznana",
   reward_rejected: "Nagroda odrzucona, punkty wróciły",
@@ -72,7 +88,7 @@ const CSS = `
   .card.item .actions { margin-left: auto; }
   .joint { flex-wrap: wrap; }
   .joint .picks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
-  .joint .picks .primary { margin-left: auto; }
+  .joint .picks.end { justify-content: flex-end; }
   .chip[aria-pressed=true] { border-color: var(--primary-color); box-shadow: inset 0 0 0 1px var(--primary-color); }
   .chip[aria-pressed=true]::before { content: "✓ "; }
   .emoji { flex: none; width: 34px; font-size: 26px; text-align: center; }
@@ -99,6 +115,13 @@ const CSS = `
   input[type=checkbox] { width: 20px; height: 20px; flex: none; accent-color: var(--primary-color); }
   .check { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
   .checks { display: flex; flex-wrap: wrap; gap: 0 18px; }
+  .palette { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 4px; max-height: 148px;
+    margin-top: 8px; padding: 4px; overflow-y: auto; border: 1px solid var(--divider-color); border-radius: 8px; }
+  .palette button { min-height: 44px; padding: 0; border: 2px solid transparent; border-radius: 8px; background: none;
+    font-size: 24px; line-height: 1; cursor: pointer; }
+  .palette button:hover { background: var(--secondary-background-color); }
+  .palette button[aria-pressed=true] { border-color: var(--primary-color); background: var(--secondary-background-color); }
+  summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 500; margin-top: 16px; }
   .hint { margin-top: 4px; font-size: 13px; color: var(--secondary-text-color); }
   .error { color: var(--error-color, #db4437); margin-top: 12px; }
   dialog .actions { justify-content: flex-end; margin-top: 20px; }
@@ -395,19 +418,11 @@ class ObowiazkiDomowePanel extends HTMLElement {
     );
     const together = h(
       "button",
-      {
-        class: "btn chip",
-        onclick: () => {
-          const everyone = picked.size === all.length;
-          for (const id of all) everyone && id !== self ? picked.delete(id) : picked.add(id);
-          refresh();
-        },
-      },
-      all.length > 2 ? "Wszyscy razem" : "Razem",
+      { class: "btn primary", onclick: this._action("claim", { child_ids: all, chore_id: item.chore_id }) },
+      all.length > 2 ? "Zrobione przez wszystkich" : "Zrobione wspólnie",
     );
     const refresh = () => {
       chips.forEach((chip, index) => chip.setAttribute("aria-pressed", String(picked.has(all[index]))));
-      together.setAttribute("aria-pressed", String(picked.size === all.length));
       save.disabled = !picked.size;
       if (!picked.size) summary.textContent = "Kto to zrobił?";
       else summary.textContent = picked.size > 1 ? `Każde dostanie ${item.together_points} pkt` : `+${item.points} pkt`;
@@ -423,7 +438,8 @@ class ObowiazkiDomowePanel extends HTMLElement {
           item.due_date && `do ${this._date(item.due_date)}`,
         ].filter(Boolean),
       ),
-      h("div", { class: "picks" }, chips, together, summary, save),
+      h("div", { class: "picks" }, chips, summary),
+      h("div", { class: "picks end" }, save, together),
     );
   }
 
@@ -516,8 +532,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
   }
 
   _review() {
-    const { claims, redemptions } = this._state;
-    if (!claims.length && !redemptions.length) return this._empty("Wszystko sprawdzone.");
+    const { claims, redemptions, missed } = this._state;
     const row = (type, key, entry, detail, reject) =>
       h(
         "div",
@@ -537,21 +552,77 @@ class ObowiazkiDomowePanel extends HTMLElement {
         ),
       );
     return [
+      claims.length || redemptions.length ? null : this._empty("Wszystko sprawdzone."),
       claims.length ? h("h3", {}, "Wykonane zadania") : null,
       claims.map((c) =>
         row(
           "review_chore",
           c.key,
           c,
-          `${c.child_ids.length > 1 ? "razem, po " : ""}+${c.points} pkt · zgłoszone ${this._date(c.date)}`,
-          "Do poprawki",
+          `${c.child_ids.length > 1 ? "razem, po " : ""}+${c.points} pkt · zgłoszone ${this._date(c.date)}${
+            c.deducted ? ` · odjęto ${c.deducted} pkt, wrócą po zatwierdzeniu` : ""
+          }`,
+          c.open ? "Do poprawki" : "Odrzuć",
         ),
       ),
       redemptions.length ? h("h3", {}, "Prośby o nagrody") : null,
       redemptions.map((r) =>
         row("review_reward", r.id, r, [`${r.cost} pkt`, this._rewardValue(r)].filter(Boolean).join(" · "), "Odrzuć"),
       ),
+      missed.length
+        ? h(
+            "details",
+            {
+              open: this._missedOpen,
+              ontoggle: (e) => {
+                this._missedOpen = e.currentTarget.open;
+              },
+            },
+            h("summary", {}, `Niezrobione w ostatnich 7 dniach (${missed.length})`),
+            missed.map((m) => this._missedRow(m)),
+          )
+        : null,
     ].flat().filter(Boolean).reduce((box, el) => (box.append(el), box), h("div"));
+  }
+
+  _missedRow(item) {
+    const send = (child_ids) =>
+      this._send("restore", { child_ids, chore_id: item.chore_id, period: item.period });
+    const names = item.joint ? "Wspólne" : this._child(item.child_ids[0]).name;
+    const result = `Odjęte punkty wrócą${item.deducted ? ` (${item.deducted} pkt)` : ""}, a za zadanie zostaną przyznane.`;
+    const open = () =>
+      item.joint
+        ? this._form(
+            `Uznać zadanie „${item.name}”?`,
+            [
+              {
+                key: "child_ids",
+                label: "Kto je zrobił",
+                type: "checks",
+                options: item.child_ids.map((id) => [id, this._child(id).name]),
+                hint: result,
+              },
+            ],
+            { child_ids: [] },
+            (v) => {
+              if (!v.child_ids.length) throw new Error("Wybierz, kto zrobił zadanie.");
+              return send(v.child_ids);
+            },
+            "Uznaj",
+          )
+        : this._confirm(`Uznać zadanie „${item.name}”? ${result}`, "Uznaj", () => send(item.child_ids));
+    return h(
+      "div",
+      { class: "card item" },
+      h("span", { class: "emoji" }, item.emoji || "🧹"),
+      h(
+        "div",
+        { class: "grow" },
+        h("div", {}, `${names}: ${item.name}`),
+        h("div", { class: "muted" }, `${this._date(item.period)} · odjęto ${item.deducted} pkt`),
+      ),
+      h("div", { class: "actions" }, h("button", { class: "btn", onclick: open }, "Jednak zrobione")),
+    );
   }
 
   _list(title, add, items, empty) {
@@ -646,6 +717,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
             c.children.map((id) => this._child(id).name).join(", ") || "nikt nie jest przypisany",
             c.children.length > 1 && (c.shared ? "wspólne" : "każde osobno"),
             c.auto_approve && "bez zatwierdzania",
+            c.deduct_unapproved && !c.auto_approve && "o północy odejmuje też za niezatwierdzone",
           ]
             .filter(Boolean)
             .join(" · "),
@@ -737,7 +809,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
       [
         { key: "name", label: "Imię", type: "text", required: true },
         { key: "age", label: "Wiek", type: "number", min: 0, max: 99 },
-        { key: "emoji", label: "Emoji", type: "text", max: 16 },
+        { key: "emoji", label: "Emoji", type: "emoji", palette: EMOJI.children },
         {
           key: "user_id",
           label: "Konto w Home Assistant",
@@ -756,7 +828,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
       chore ? "Edytuj zadanie" : "Dodaj zadanie",
       [
         { key: "name", label: "Nazwa", type: "text", required: true },
-        { key: "emoji", label: "Emoji", type: "text", max: 16 },
+        { key: "emoji", label: "Emoji", type: "emoji", palette: EMOJI.chores },
         { key: "points", label: "Punkty za wykonanie", type: "number", min: 0, required: true },
         {
           key: "penalty",
@@ -794,6 +866,13 @@ class ObowiazkiDomowePanel extends HTMLElement {
           show: (v) => v.children.length > 1,
         },
         { key: "auto_approve", label: "Przyznawaj punkty bez zatwierdzania", type: "checkbox" },
+        {
+          key: "deduct_unapproved",
+          label: "O północy odejmij punkty także za niezatwierdzone",
+          type: "checkbox",
+          hint: "Jeśli zatwierdzisz zadanie później, odjęte punkty wrócą i dojdą punkty za wykonanie. Za zadania niezrobione punkty odejmowane są zawsze.",
+          show: (v) => !v.auto_approve && v.penalty > 0 && (v.schedule !== "once" || v.due_date),
+        },
       ],
       {
         name: "",
@@ -805,6 +884,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
         weekdays: [],
         due_date: null,
         auto_approve: false,
+        deduct_unapproved: false,
         ...chore,
         separate: Boolean(chore && chore.children.length > 1 && !chore.shared),
       },
@@ -820,7 +900,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
       reward ? "Edytuj nagrodę" : "Dodaj nagrodę",
       [
         { key: "name", label: "Nazwa", type: "text", required: true },
-        { key: "emoji", label: "Emoji", type: "text", max: 16 },
+        { key: "emoji", label: "Emoji", type: "emoji", palette: EMOJI.rewards },
         {
           key: "kind",
           label: "Rodzaj",
@@ -951,6 +1031,39 @@ class ObowiazkiDomowePanel extends HTMLElement {
       } else if (field.type === "checkbox") {
         input = h("input", { type: "checkbox", checked: values[field.key], onchange: (e) => set(e.target.checked) });
         row = h("div", {}, h("label", { class: "check" }, input, field.label), hint);
+      } else if (field.type === "emoji") {
+        const pick = (value) => {
+          set(value);
+          for (const button of buttons) button.setAttribute("aria-pressed", String(button.textContent === value));
+        };
+        const buttons = field.palette.map((emoji) =>
+          h(
+            "button",
+            {
+              type: "button",
+              onclick: () => {
+                input.value = emoji;
+                pick(emoji);
+              },
+            },
+            emoji,
+          ),
+        );
+        input = h("input", {
+          type: "text",
+          maxlength: 16,
+          value: values[field.key] ?? "",
+          oninput: (e) => pick(e.target.value.trim()),
+        });
+        row = h(
+          "div",
+          { class: "field" },
+          h("label", { class: "field" }, caption, input),
+          h("div", { class: "palette", role: "group", "aria-label": "Wybierz emoji" }, buttons),
+          h("div", { class: "hint" }, "Wybierz z palety albo wpisz własne."),
+        );
+        for (const button of buttons)
+          button.setAttribute("aria-pressed", String(button.textContent === values[field.key]));
       } else if (field.type === "select") {
         input = h(
           "select",

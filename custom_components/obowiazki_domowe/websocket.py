@@ -94,6 +94,16 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         admin=True,
     )
     command(
+        "restore",
+        {
+            vol.Required("child_ids"): vol.All([str], vol.Length(min=1)),
+            vol.Required("chore_id"): str,
+            vol.Required("period"): str,
+        },
+        lambda m, x: m.restore(x["child_ids"], x["chore_id"], x["period"]),
+        admin=True,
+    )
+    command(
         "review_reward",
         review,
         lambda m, x: m.review_reward(x["key"], x["approve"]),

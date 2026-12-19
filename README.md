@@ -25,6 +25,8 @@ Wymaga Home Assistant 2026.10 lub nowszego.
 2. W zakładce **Zadania** dodaj obowiązki: codzienne, w wybrane dni tygodnia albo jednorazowe.
 3. W zakładce **Nagrody** dodaj nagrody i ich koszt, na przykład 50 pkt za 10 zł albo 20 pkt za 30 minut przed ekranem.
 
+Przy dzieciach, zadaniach i nagrodach możesz wybrać emoji z palety albo wpisać własne.
+
 Aktualne punkty, kieszonkowe i minuty każdego dziecka są w zakładce **Punkty i salda**.
 
 ## Zasady
@@ -32,7 +34,9 @@ Aktualne punkty, kieszonkowe i minuty każdego dziecka są w zakładce **Punkty 
 - Dziecko zgłasza wykonanie zadania, a punkty dostaje po zatwierdzeniu przez rodzica. Zatwierdzanie można wyłączyć dla wybranych zadań.
 - O północy za niewykonane zadania odejmowana jest ustawiona liczba punktów. Saldo nie spada poniżej zera, chyba że włączysz to w ustawieniach.
 - Zadanie zgłoszone przed północą czeka na decyzję i nie powoduje kary. Jeśli odrzucisz je po terminie, liczy się jako niewykonane.
-- Zadanie przypisane kilkorgu dzieciom pokazuje się raz, w części **Wspólne zadania**. Przy zgłoszeniu wybiera się, kto je zrobił: jedno dziecko albo kilkoro razem.
+- W zadaniu możesz włączyć **O północy odejmij punkty także za niezatwierdzone**. Wtedy punkty znikają o północy, a po późniejszym zatwierdzeniu wracają i dochodzą punkty za wykonanie.
+- Jeśli dziecko zrobiło zadanie, ale go nie zgłosiło, kliknij **Jednak zrobione** na liście niezrobionych w zakładce **Do zatwierdzenia**. Odjęte punkty wrócą. Masz na to 7 dni.
+- Zadanie przypisane kilkorgu dzieciom pokazuje się raz, w części **Wspólne zadania**. Przy zgłoszeniu wybiera się, kto je zrobił: jedno dziecko albo kilkoro razem. Przycisk **Zrobione wspólnie** od razu zgłasza wszystkie przypisane dzieci.
 - Jedno dziecko dostaje pełne punkty. Gdy dzieci robią zadanie razem, każde dostaje 75% punktów, zaokrąglone do całości (10 pkt to po 8 pkt).
 - Jeśli nikt nie zrobi zadania wspólnego, punkty tracą wszystkie przypisane dzieci.
 - Jeśli każde dziecko ma zrobić to samo u siebie, na przykład pościelić łóżko, zaznacz w zadaniu **Każde dziecko robi to zadanie osobno**.
@@ -75,7 +79,7 @@ actions:
       message: "Do sprawdzenia: {{ trigger.event.data.name }}"
 ```
 
-Typy zdarzeń: `chore_claimed`, `chore_approved`, `chore_rejected`, `chore_missed`, `reward_requested`, `reward_approved`, `reward_rejected`, `points_adjusted`, `money_paid`, `screen_time_used`.
+Typy zdarzeń: `chore_claimed`, `chore_approved`, `chore_rejected`, `chore_missed`, `chore_unapproved`, `points_returned`, `reward_requested`, `reward_approved`, `reward_rejected`, `points_adjusted`, `money_paid`, `screen_time_used`.
 
 ## Dane
 
