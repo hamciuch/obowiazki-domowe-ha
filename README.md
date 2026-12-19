@@ -14,7 +14,10 @@ Wymaga Home Assistant 2026.10 lub nowszego.
 
 ### Przez HACS
 
-HACS obsługuje tylko publiczne repozytoria na GitHubie, więc kod trzeba tam najpierw opublikować. Przed publikacją zmień adresy `documentation` i `issue_tracker` w `manifest.json` na adres z GitHuba. Potem dodaj repozytorium w HACS jako własne, typu **Integracja**.
+1. W HACS otwórz menu z trzema kropkami i wybierz **Niestandardowe repozytoria**.
+2. Wklej `https://github.com/hamciuch/obowiazki-domowe-ha`, wybierz typ **Integracja** i dodaj.
+3. Znajdź na liście **Obowiązki domowe**, pobierz i uruchom Home Assistant ponownie.
+4. Wejdź w **Ustawienia → Urządzenia oraz usługi → Dodaj integrację** i wybierz **Obowiązki domowe**.
 
 ## Pierwsze kroki
 

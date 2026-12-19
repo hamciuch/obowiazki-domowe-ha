@@ -4,10 +4,10 @@
   "codeowners": ["@hamciuch"],
   "config_flow": true,
   "dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
-  "documentation": "http://192.168.23.16:3000/Marek/Obowiazki-domowe",
+  "documentation": "https://github.com/hamciuch/obowiazki-domowe-ha",
   "integration_type": "hub",
   "iot_class": "calculated",
-  "issue_tracker": "http://192.168.23.16:3000/Marek/Obowiazki-domowe/issues",
+  "issue_tracker": "https://github.com/hamciuch/obowiazki-domowe-ha/issues",
   "requirements": [],
   "single_config_entry": true,
   "version": "0.1.0"
