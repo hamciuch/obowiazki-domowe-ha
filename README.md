@@ -42,7 +42,7 @@ Zakładka **Dziennik** pokazuje dzień po dniu, co, kto i kiedy zrobił: godzin�
 - Jedno dziecko dostaje pełne punkty. Gdy dzieci robią zadanie razem, każde dostaje 75% punktów, zaokrąglone do całości (10 pkt to po 8 pkt).
 - Jeśli nikt nie zrobi zadania wspólnego, punkty tracą wszystkie przypisane dzieci.
 - Jeśli każde dziecko ma zrobić to samo u siebie, na przykład pościelić łóżko, zaznacz w zadaniu **Każde dziecko robi to zadanie osobno**.
-- Zadanie może mieć porę dnia: **rano** (domyślnie do 12:00) albo **wieczorem** (domyślnie od 17:00). Dziecko zgłosi je tylko o tej porze, a w panelu zadania są podzielone na rano, w ciągu dnia i wieczorem. Rodzic może zgłosić je o każdej porze. Godziny zmienisz w zakładce **Ustawienia**. Mycie zębów rano i wieczorem dodaj jako dwa osobne zadania.
+- Zadanie może mieć porę dnia: **rano** (domyślnie do 12:00), **wieczorem** (domyślnie od 17:00) albo obie. Ścielenie łóżka ustaw na rano, a mycie zębów na rano i wieczorem: pojawi się wtedy dwa razy dziennie, a każda pora jest osobno zgłaszana, punktowana i rozliczana o północy. Dziecko zgłosi zadanie tylko w jego porze, a w panelu zadania są podzielone na rano, w ciągu dnia i wieczorem. Rodzic może zgłosić je o każdej porze. Godziny zmienisz w zakładce **Ustawienia**. Zadanie bez pory dnia jest raz dziennie, o dowolnej porze.
 - Zadanie jednorazowe bez terminu nigdy nie odejmuje punktów.
 - Jeśli Home Assistant był wyłączony przez całe dni, te dni nie powodują kar.
 - Prośba o nagrodę od razu rezerwuje punkty. Po odmowie punkty wracają.
@@ -64,7 +64,7 @@ Każde dziecko ma urządzenie z sensorami: punkty, kieszonkowe, czas przed ekran
 
 ## Automatyzacje
 
-Dostępne akcje: `obowiazki_domowe.add_points`, `complete_chore`, `pay_money` i `use_screen_time`. Dziecko i zadanie podaje się po nazwie. W `complete_chore` można podać listę dzieci, które robiły zadanie razem.
+Dostępne akcje: `obowiazki_domowe.add_points`, `complete_chore`, `pay_money` i `use_screen_time`. Dziecko i zadanie podaje się po nazwie. W `complete_chore` można podać listę dzieci, które robiły zadanie razem, oraz porę dnia (`morning` albo `evening`); bez niej wybierana jest pora, która teraz trwa.
 
 Przy każdej zmianie integracja wysyła zdarzenie `obowiazki_domowe_event` z polami `type`, `child`, `name`, `points`, `balance`, `together` i `lead`. Gdy dzieci robią zadanie razem, każde ma swoje zdarzenie, `together` zawiera imiona ich wszystkich, a `lead` jest `true` tylko w jednym z nich. Warunek na `lead` sprawia, że powiadomienie przychodzi raz na całą grupę. Przykład powiadomienia dla rodzica (zmień nazwę telefonu na swoją):
 

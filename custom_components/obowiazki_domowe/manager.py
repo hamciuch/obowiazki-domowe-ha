@@ -45,7 +45,7 @@ DEFAULT_SETTINGS = {
     "morning_until": "12:00",
     "evening_from": "17:00",
 }
-PARTS = ["any", "morning", "evening"]
+PARTS = ["morning", "evening"]
 
 
 def _hhmm(value: Any) -> str:
@@ -88,7 +88,8 @@ SCHEMAS: dict[str, vol.Schema] = {
                 vol.All(int, vol.Range(min=0, max=6))
             ],
             vol.Optional("due_date", default=None): vol.Any(None, _iso_date),
-            vol.Optional("part", default="any"): vol.In(PARTS),
+            # Pusta lista: raz dziennie o dowolnej porze. Rano i wieczorem: dwa razy.
+            vol.Optional("parts", default=list): [vol.In(PARTS)],
         }
     ),
     "rewards": vol.Schema(
@@ -106,8 +107,7 @@ SCHEMAS: dict[str, vol.Schema] = {
 }
 
 
-def open_period(chore: dict[str, Any], day: date) -> str | None:
-    """Zwróć okres, w którym zadanie można wykonać danego dnia."""
+def _base_period(chore: dict[str, Any], day: date) -> str | None:
     if chore["schedule"] == "daily":
         return day.isoformat()
     if chore["schedule"] == "weekly":
@@ -116,6 +116,30 @@ def open_period(chore: dict[str, Any], day: date) -> str | None:
     if due is None:
         return NO_DUE
     return due if due >= day.isoformat() else None
+
+
+def open_period(
+    chore: dict[str, Any], day: date, part: str | None = None
+) -> str | None:
+    """Zwróć okres, w którym zadanie można wykonać danego dnia.
+
+    Zadanie na rano i wieczór ma dwa okresy dziennie, np. „2026-12-02@morning”.
+    """
+    base = _base_period(chore, day)
+    if base is None or part is None:
+        return base
+    return f"{base}@{part}"
+
+
+def split_period(period: str) -> tuple[str, str | None]:
+    """Dzień (albo termin) i pora dnia okresu."""
+    base, _, part = period.partition("@")
+    return base, part or None
+
+
+def occurrences(chore: dict[str, Any]) -> list[str | None]:
+    """Pory dnia zadania; None to raz dziennie o dowolnej porze."""
+    return [part for part in PARTS if part in chore["parts"]] or [None]
 
 
 def is_joint(chore: dict[str, Any]) -> bool:
@@ -187,6 +211,12 @@ def _merge_together(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+def _when(period: str) -> dict[str, Any]:
+    """Dzień i pora dnia do zapisania w dzienniku."""
+    day, part = split_period(period)
+    return {"day": day, "part": part} if part else {"day": day}
+
+
 class ChoresStore(Store[dict[str, Any]]):
     """Zapis danych z obsługą starszych wersji."""
 
@@ -203,7 +233,7 @@ class ChoresStore(Store[dict[str, Any]]):
         if old_major_version == 1 and old_minor_version < 4:
             # Od 0.5.0 zadanie może być na rano albo na wieczór.
             for chore in old_data["chores"].values():
-                chore.setdefault("part", "any")
+                chore.setdefault("parts", [])
             old_data["settings"] = DEFAULT_SETTINGS | old_data["settings"]
         return old_data
 
@@ -258,22 +288,22 @@ class ChoresManager:
         """Dzisiejsza data w strefie czasowej HA."""
         return dt_util.now().date()
 
-    def available(self, chore: dict[str, Any]) -> bool:
-        """Czy teraz jest pora na to zadanie (rano albo wieczorem)."""
+    def available(self, part: str | None) -> bool:
+        """Czy teraz jest ta pora dnia (rano albo wieczór)."""
         now = dt_util.now().strftime("%H:%M")
         settings = self.data["settings"]
-        if chore["part"] == "morning":
+        if part == "morning":
             return now < settings["morning_until"]
-        if chore["part"] == "evening":
+        if part == "evening":
             return now >= settings["evening_from"]
         return True
 
-    def part_hint(self, chore: dict[str, Any]) -> str | None:
+    def part_hint(self, part: str | None) -> str | None:
         """Kiedy można zgłosić zadanie, np. „rano, do 12:00”."""
         settings = self.data["settings"]
-        if chore["part"] == "morning":
+        if part == "morning":
             return f"rano, do {settings['morning_until']}"
-        if chore["part"] == "evening":
+        if part == "evening":
             return f"wieczorem, od {settings['evening_from']}"
         return None
 
@@ -373,27 +403,28 @@ class ChoresManager:
             key: rec
             for key, rec in self.data["records"].items()
             if rec["status"] == PENDING
-            or rec["period"] == NO_DUE
-            or rec["period"] >= limit
+            or split_period(rec["period"])[0] == NO_DUE
+            or split_period(rec["period"])[0] >= limit
         }
         self._changed()
 
     def _settle(self, day: date) -> None:
         records = self.data["records"]
         for chore in self.data["chores"].values():
-            period = open_period(chore, day)
-            if period != day.isoformat():
-                continue
-            claims = self._claims(chore, period)
-            if chore.get("deduct_unapproved"):
-                for rec in claims.values():
-                    if rec["status"] == PENDING:
-                        self._deduct(chore, rec, "chore_unapproved")
-            if is_joint(chore) and claims:
-                continue
-            for child_id in chore["children"]:
-                if self._key(chore, period, child_id) not in records:
-                    self._miss(chore, period, child_id)
+            for part in occurrences(chore):
+                period = open_period(chore, day, part)
+                if period is None or split_period(period)[0] != day.isoformat():
+                    continue
+                claims = self._claims(chore, period)
+                if chore.get("deduct_unapproved"):
+                    for rec in claims.values():
+                        if rec["status"] == PENDING:
+                            self._deduct(chore, rec, "chore_unapproved")
+                if is_joint(chore) and claims:
+                    continue
+                for child_id in chore["children"]:
+                    if self._key(chore, period, child_id) not in records:
+                        self._miss(chore, period, child_id)
 
     def _deduct(self, chore: dict[str, Any], record: dict[str, Any], kind: str) -> None:
         """Odejmij punkty i zapamiętaj ile, żeby dało się je oddać."""
@@ -403,7 +434,7 @@ class ChoresManager:
             chore["name"],
             points=-chore["penalty"],
             chore_id=chore["id"],
-            day=record["period"],
+            **_when(record["period"]),
         )
 
     def _refund(self, chore: dict[str, Any], record: dict[str, Any]) -> None:
@@ -424,7 +455,7 @@ class ChoresManager:
             "child_id": child_id,
             "period": period,
             "status": MISSED,
-            "date": period,
+            "date": split_period(period)[0],
             "points": 0,
         }
         if "deducted" in previous:
@@ -435,7 +466,7 @@ class ChoresManager:
                 "chore_missed",
                 chore["name"],
                 chore_id=chore["id"],
-                day=period,
+                **_when(period),
             )
         else:
             self._deduct(chore, record, "chore_missed")
@@ -476,6 +507,7 @@ class ChoresManager:
         *,
         approve: bool = False,
         anytime: bool = False,
+        part: str | None = None,
     ) -> None:
         """Zgłoś wykonanie zadania przez jedno dziecko albo kilkoro razem.
 
@@ -483,8 +515,23 @@ class ChoresManager:
         """
         self.rollover()
         chore = self._get("chores", chore_id)
-        period = open_period(chore, self.today)
         child_ids = list(dict.fromkeys(child_ids))
+        parts = occurrences(chore)
+        if part is None and parts != [None]:
+            # Akcja bez pory dnia: pora, która teraz trwa, a jeśli żadna, pierwsza wolna.
+            free = [
+                p
+                for p in parts
+                if not any(
+                    self._key(chore, open_period(chore, self.today, p), c)
+                    in self.data["records"]
+                    for c in child_ids
+                )
+            ] or parts
+            part = next((p for p in free if self.available(p)), free[0])
+        if part not in parts:
+            raise ChoresError("To zadanie nie ma tej pory dnia. Odśwież panel.")
+        period = open_period(chore, self.today, part)
         if not child_ids:
             raise ChoresError("Wybierz, kto zrobił zadanie.")
         if period is None or not set(child_ids) <= set(chore["children"]):
@@ -492,8 +539,8 @@ class ChoresManager:
         together = len(child_ids) > 1
         if together and not is_joint(chore):
             raise ChoresError("To zadanie każde dziecko robi osobno.")
-        if not anytime and not self.available(chore):
-            raise ChoresError(f"To zadanie można zgłosić {self.part_hint(chore)}.")
+        if not anytime and not self.available(part):
+            raise ChoresError(f"To zadanie można zgłosić {self.part_hint(part)}.")
         keys = [self._key(chore, period, child_id) for child_id in child_ids]
         if any(key in self.data["records"] for key in keys) or (
             is_joint(chore) and self._claims(chore, period)
@@ -534,7 +581,7 @@ class ChoresManager:
             chore["name"],
             points=record["points"],
             chore_id=chore["id"],
-            day=record["period"],
+            **_when(record["period"]),
             done_at=record.get("claimed_at"),
             at_once=at_once,
             together=record.get("together", []),
@@ -547,7 +594,8 @@ class ChoresManager:
             rec
             for rec in self.data["records"].values()
             if rec["chore_id"] == chore["id"]
-            and rec["period"] == period >= oldest
+            and rec["period"] == period
+            and split_period(period)[0] >= oldest
             and rec["status"] == MISSED
             and "deducted" in rec
         ]
@@ -578,7 +626,8 @@ class ChoresManager:
             if (
                 entry["kind"] == "chore_missed"
                 and entry["chore_id"] == chore_id
-                and entry.get("day") == period
+                and _when(period)
+                == {key: entry[key] for key in ("day", "part") if key in entry}
                 and entry["child_id"] in restored
             ):
                 entry["restored"] = True
@@ -591,7 +640,7 @@ class ChoresManager:
                 "child_id": child_id,
                 "period": period,
                 "status": PENDING,
-                "date": period,
+                "date": split_period(period)[0],
                 "points": points,
                 "together": child_ids if len(child_ids) > 1 else [],
             }
@@ -599,11 +648,11 @@ class ChoresManager:
         self._changed()
 
     @callback
-    def unclaim(self, child_id: str, chore_id: str) -> None:
+    def unclaim(self, child_id: str, chore_id: str, part: str | None = None) -> None:
         """Wycofaj zgłoszenie, zanim rodzic je sprawdzi."""
         self.rollover()
         chore = self._get("chores", chore_id)
-        key = self._key(chore, open_period(chore, self.today), child_id)
+        key = self._key(chore, open_period(chore, self.today, part), child_id)
         group = self._group(key) if key in self.data["records"] else {}
         if key not in group:
             raise ChoresError("Tego zgłoszenia nie można już wycofać.")
@@ -620,7 +669,8 @@ class ChoresManager:
             raise ChoresError("To zgłoszenie jest już sprawdzone.")
         chore = self._get("chores", group[key]["chore_id"])
         # Jeśli jest jeszcze czas na poprawkę, zadanie wraca na listę.
-        still_open = open_period(chore, self.today) == group[key]["period"]
+        period = group[key]["period"]
+        still_open = open_period(chore, self.today, split_period(period)[1]) == period
         for other, record in group.items():
             if approve:
                 self._approve(record)
@@ -726,6 +776,9 @@ class ChoresManager:
                 self._get("children", child_id)
             if item["schedule"] == "weekly" and not item["weekdays"]:
                 raise ChoresError("Wybierz przynajmniej jeden dzień tygodnia.")
+            # Zadanie jednorazowe robi się raz, bez podziału na pory dnia.
+            item["parts"] = [] if item["schedule"] == "once" else occurrences(item)
+            item["parts"] = [part for part in item["parts"] if part]
         if collection == "rewards" and item["kind"] != "other":
             if not item["amount"]:
                 raise ChoresError("Podaj kwotę albo liczbę minut.")
@@ -786,38 +839,39 @@ class ChoresManager:
         today = self.today
         items = []
         for chore in self.data["chores"].values():
-            period = open_period(chore, today)
-            if child_id not in chore["children"] or period is None:
-                continue
-            once = chore["schedule"] == "once"
-            record = self.data["records"].get(self._key(chore, period, child_id))
-            status = record["status"] if record else "todo"
-            taken_by = None
-            if record is None and is_joint(chore):
-                if claims := self._claims(chore, period):
-                    status = "taken"
-                    taken_by = ", ".join(
-                        self.data["children"][rec["child_id"]]["name"]
-                        for rec in claims.values()
-                    )
-            if once and status == APPROVED and record["date"] != today.isoformat():
-                continue
-            items.append(
-                {
-                    "chore_id": chore["id"],
-                    "name": chore["name"],
-                    "emoji": chore["emoji"],
-                    "points": record["points"] if record else chore["points"],
-                    "penalty": chore["penalty"],
-                    "joint": is_joint(chore),
-                    "due_date": chore["due_date"] if once else None,
-                    "status": status,
-                    "taken_by": taken_by,
-                    "part": chore["part"],
-                    "available": self.available(chore),
-                    "part_hint": self.part_hint(chore),
-                }
-            )
+            for part in occurrences(chore):
+                period = open_period(chore, today, part)
+                if child_id not in chore["children"] or period is None:
+                    continue
+                once = chore["schedule"] == "once"
+                record = self.data["records"].get(self._key(chore, period, child_id))
+                status = record["status"] if record else "todo"
+                taken_by = None
+                if record is None and is_joint(chore):
+                    if claims := self._claims(chore, period):
+                        status = "taken"
+                        taken_by = ", ".join(
+                            self.data["children"][rec["child_id"]]["name"]
+                            for rec in claims.values()
+                        )
+                if once and status == APPROVED and record["date"] != today.isoformat():
+                    continue
+                items.append(
+                    {
+                        "chore_id": chore["id"],
+                        "name": chore["name"],
+                        "emoji": chore["emoji"],
+                        "points": record["points"] if record else chore["points"],
+                        "penalty": chore["penalty"],
+                        "joint": is_joint(chore),
+                        "due_date": chore["due_date"] if once else None,
+                        "status": status,
+                        "taken_by": taken_by,
+                        "part": part or "any",
+                        "available": self.available(part),
+                        "part_hint": self.part_hint(part),
+                    }
+                )
         return items
 
     def joint_items(self, visible: list[str]) -> list[dict[str, Any]]:
@@ -825,43 +879,48 @@ class ChoresManager:
         today = self.today
         items = []
         for chore in self.data["chores"].values():
-            period = open_period(chore, today)
-            if (
-                period is None
-                or not is_joint(chore)
-                or not set(visible) & set(chore["children"])
-            ):
-                continue
-            once = chore["schedule"] == "once"
-            claims = list(self._claims(chore, period).values())
-            if not claims:
-                status = "todo"
-            elif any(rec["status"] == PENDING for rec in claims):
-                status = PENDING
-            else:
-                status = APPROVED
-            if once and status == APPROVED and claims[0]["date"] != today.isoformat():
-                continue
-            items.append(
-                {
-                    "chore_id": chore["id"],
-                    "name": chore["name"],
-                    "emoji": chore["emoji"],
-                    "points": claims[0]["points"] if claims else chore["points"],
-                    "together_points": together_points(chore["points"]),
-                    "penalty": chore["penalty"],
-                    "due_date": chore["due_date"] if once else None,
-                    "status": status,
-                    "part": chore["part"],
-                    "available": self.available(chore),
-                    "part_hint": self.part_hint(chore),
-                    "children": [
-                        {"id": i, "name": self.data["children"][i]["name"]}
-                        for i in chore["children"]
-                    ],
-                    "done_by": [rec["child_id"] for rec in claims],
-                }
-            )
+            for part in occurrences(chore):
+                period = open_period(chore, today, part)
+                if (
+                    period is None
+                    or not is_joint(chore)
+                    or not set(visible) & set(chore["children"])
+                ):
+                    continue
+                once = chore["schedule"] == "once"
+                claims = list(self._claims(chore, period).values())
+                if not claims:
+                    status = "todo"
+                elif any(rec["status"] == PENDING for rec in claims):
+                    status = PENDING
+                else:
+                    status = APPROVED
+                if (
+                    once
+                    and status == APPROVED
+                    and claims[0]["date"] != today.isoformat()
+                ):
+                    continue
+                items.append(
+                    {
+                        "chore_id": chore["id"],
+                        "name": chore["name"],
+                        "emoji": chore["emoji"],
+                        "points": claims[0]["points"] if claims else chore["points"],
+                        "together_points": together_points(chore["points"]),
+                        "penalty": chore["penalty"],
+                        "due_date": chore["due_date"] if once else None,
+                        "status": status,
+                        "part": part or "any",
+                        "available": self.available(part),
+                        "part_hint": self.part_hint(part),
+                        "children": [
+                            {"id": i, "name": self.data["children"][i]["name"]}
+                            for i in chore["children"]
+                        ],
+                        "done_by": [rec["child_id"] for rec in claims],
+                    }
+                )
         return items
 
     def pending_claims(self) -> list[dict[str, Any]]:
@@ -882,7 +941,11 @@ class ChoresManager:
                     "emoji": chore["emoji"],
                     "points": rec["points"],
                     "date": rec["date"],
-                    "open": open_period(chore, self.today) == rec["period"],
+                    "part": split_period(rec["period"])[1] or "any",
+                    "open": open_period(
+                        chore, self.today, split_period(rec["period"])[1]
+                    )
+                    == rec["period"],
                     "deducted": sum(r.get("deducted", 0) for r in group.values()),
                 }
             )
@@ -909,6 +972,7 @@ class ChoresManager:
                         {
                             "chore_id": chore["id"],
                             "period": period,
+                            "part": split_period(period)[1] or "any",
                             "joint": joint,
                             "child_ids": list(chore["children"])
                             if joint
@@ -942,7 +1006,11 @@ class ChoresManager:
 
         def row(source: dict[str, Any], **values: Any) -> dict[str, Any]:
             chore = chores.get(source.get("chore_id"), {})
+            part = source.get("part")
+            if "period" in source:
+                part = split_period(source["period"])[1]
             return {
+                "part": part or "any",
                 "child": children[source["child_id"]]["name"],
                 "emoji": chore.get("emoji", ""),
                 "by": source.get("by", ""),

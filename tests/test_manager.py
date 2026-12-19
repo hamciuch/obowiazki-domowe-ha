@@ -573,8 +573,8 @@ async def test_never_approved_twice(manager, kids, freezer, seed):
 
 async def test_part_of_day(manager, kids, add_chore, freezer):
     """Zadanie poranne dziecko zgłasza rano, a wieczorne wieczorem."""
-    morning = add_chore(name="Ścielenie łóżka", part="morning")
-    evening = add_chore(name="Mycie zębów", part="evening")
+    morning = add_chore(name="Ścielenie łóżka", parts=["morning"])
+    evening = add_chore(name="Mycie zębów", parts=["evening"])
     anytime = add_chore(name="Zmywarka")
     freezer.move_to("2026-12-02 06:30:00+00:00")  # 7:30 w Warszawie
     items = {i["name"]: i for i in manager.today_items(kids[0])}
@@ -587,7 +587,8 @@ async def test_part_of_day(manager, kids, add_chore, freezer):
     freezer.move_to("2026-12-02 16:00:00+00:00")  # 17:00
     with pytest.raises(ChoresError, match="rano, do 12:00"):
         manager.claim(
-            [kids[1]], add_chore(name="Śniadanie", part="morning", children=[kids[1]])
+            [kids[1]],
+            add_chore(name="Śniadanie", parts=["morning"], children=[kids[1]]),
         )
     manager.claim([kids[0]], evening)
     manager.claim([kids[0]], anytime)
@@ -596,7 +597,7 @@ async def test_part_of_day(manager, kids, add_chore, freezer):
 
 async def test_parent_claims_any_time(manager, kids, add_chore):
     """Rodzic może zgłosić zadanie poranne także po południu."""
-    morning = add_chore(part="morning")
+    morning = add_chore(parts=["morning"])
     with pytest.raises(ChoresError):
         manager.claim([kids[0]], morning)
     manager.claim([kids[0]], morning, anytime=True)
@@ -605,7 +606,7 @@ async def test_parent_claims_any_time(manager, kids, add_chore):
 
 async def test_part_of_day_settings(manager, kids, add_chore, freezer):
     """Godziny rana i wieczoru ustawia rodzic."""
-    evening = add_chore(part="evening")
+    evening = add_chore(parts=["evening"])
     manager.save_settings(evening_from="11:30")
     assert manager.data["settings"]["morning_until"] == "12:00"
     assert manager.data["settings"]["allow_negative"] is False
@@ -613,7 +614,9 @@ async def test_part_of_day_settings(manager, kids, add_chore, freezer):
     with pytest.raises(ChoresError):
         manager.save_settings(morning_until="25:00")
     with pytest.raises(ChoresError):
-        manager.save_item("chores", {**manager.data["chores"][evening], "part": "noc"})
+        manager.save_item(
+            "chores", {**manager.data["chores"][evening], "parts": ["noc"]}
+        )
 
 
 async def test_old_chores_any_time(hass, hass_storage, manager, kids, add_chore):
@@ -622,14 +625,86 @@ async def test_old_chores_any_time(hass, hass_storage, manager, kids, add_chore)
     await manager.async_save()
     stored = hass_storage[DOMAIN]
     stored["minor_version"] = 3
-    stored["data"]["chores"][chore].pop("part")
+    stored["data"]["chores"][chore].pop("parts")
     stored["data"]["settings"] = {"allow_negative": True}
     loaded = ChoresManager(hass)
     await loaded.async_load()
-    assert loaded.data["chores"][chore]["part"] == "any"
+    assert loaded.data["chores"][chore]["parts"] == []
     assert loaded.data["settings"] == {
         "allow_negative": True,
         "morning_until": "12:00",
         "evening_from": "17:00",
     }
     loaded.claim([kids[0]], chore)
+
+
+def items_by_part(manager, child_id):
+    """Dzisiejsze zadania dziecka jako (nazwa, pora, status)."""
+    return [(i["name"], i["part"], i["status"]) for i in manager.today_items(child_id)]
+
+
+async def test_twice_a_day(manager, kids, add_chore, freezer):
+    """Mycie zębów rano i wieczorem to dwa osobne zgłoszenia i dwie nagrody."""
+    teeth = add_chore(name="Mycie zębów", points=5, parts=["evening", "morning"])
+    add_chore(name="Ścielenie łóżka", parts=["morning"])
+    child = manager.data["children"][kids[0]]
+    freezer.move_to("2026-12-02 06:30:00+00:00")  # 7:30
+    assert items_by_part(manager, kids[0]) == [
+        ("Mycie zębów", "morning", "todo"),
+        ("Mycie zębów", "evening", "todo"),
+        ("Ścielenie łóżka", "morning", "todo"),
+    ]
+    manager.claim([kids[0]], teeth, part="morning")
+    with pytest.raises(ChoresError, match="wieczorem"):
+        manager.claim([kids[0]], teeth, part="evening")
+    manager.review_chore(claim_key(manager), True)
+    assert child["points"] == 5
+    freezer.move_to("2026-12-02 19:00:00+00:00")  # 20:00
+    manager.claim([kids[0]], teeth, part="evening")
+    (claim,) = manager.pending_claims()
+    assert (claim["part"], claim["open"]) == ("evening", True)
+    manager.review_chore(claim["key"], True)
+    assert child["points"] == 10
+    assert [r["part"] for r in journal(manager)] == ["evening", "morning"]
+    with pytest.raises(ChoresError):
+        manager.claim([kids[0]], teeth, part="evening")
+
+
+async def test_twice_a_day_missed_separately(manager, kids, add_chore, freezer):
+    """Za każdą pominiętą porę odejmowane są punkty, a uznać można jedną z nich."""
+    teeth = add_chore(name="Mycie zębów", penalty=2, parts=["morning", "evening"])
+    manager.adjust_points(kids[0], 20, "")
+    freezer.move_to("2026-12-02 19:00:00+00:00")
+    manager.claim([kids[0]], teeth)  # bez pory: ta, która teraz trwa
+    manager.review_chore(claim_key(manager), True)
+    next_day(manager, freezer, 3)
+    child = manager.data["children"][kids[0]]
+    assert child["points"] == 20 + 10 - 2
+    (missed,) = manager.missed_items()
+    assert missed["part"] == "morning"
+    assert [r["part"] for r in journal(manager, "missed")] == ["morning"]
+    manager.restore([kids[0]], teeth, missed["period"])
+    assert child["points"] == 20 + 10 + 10
+    assert journal(manager, "missed") == []
+    next_day(manager, freezer, 4)
+    assert child["points"] == 40 - 4
+
+
+async def test_twice_a_day_together(manager, kids, add_chore, freezer):
+    """Wspólne zadanie wieczorne i poranne zgłasza się osobno dla każdej pory."""
+    chore = add_chore(children=list(kids), shared=True, parts=["morning", "evening"])
+    freezer.move_to("2026-12-02 06:30:00+00:00")
+    joint = manager.joint_items(list(kids))
+    assert [(i["part"], i["available"]) for i in joint] == [
+        ("morning", True),
+        ("evening", False),
+    ]
+    manager.claim(list(kids), chore, part="morning")
+    assert [i["status"] for i in manager.joint_items(list(kids))] == [
+        "pending",
+        "todo",
+    ]
+    manager.unclaim(kids[1], chore, "morning")
+    assert [i["status"] for i in manager.joint_items(list(kids))] == ["todo", "todo"]
+    with pytest.raises(ChoresError, match="nie ma tej pory"):
+        manager.claim(list(kids), add_chore(name="Inne"), part="morning")

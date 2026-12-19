@@ -8,6 +8,10 @@ const PARTS = [
   ["any", "W ciągu dnia"],
   ["evening", "🌙 Wieczorem"],
 ];
+const PART_NAMES = { morning: "rano", evening: "wieczorem" };
+// Pora dnia do wysłania razem z zadaniem; zadanie „kiedykolwiek” jej nie ma.
+const partOf = (item) => (item.part && item.part !== "any" ? { part: item.part } : {});
+const withPart = (name, item) => (PART_NAMES[item.part] ? `${name} (${PART_NAMES[item.part]})` : name);
 const STATUS = {
   pending: "Czeka na rodzica",
   approved: "Zrobione",
@@ -397,7 +401,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
       h("div", { class: "grow" }, h("div", { class: "name" }, item.name), h("div", { class: "muted" }, details.join(" · "))),
     ];
     if (item.status !== "todo") {
-      this._picked.delete(item.chore_id);
+      this._picked.delete(`${item.chore_id}@${item.part}`);
       const mine = item.done_by.find((id) => children.some((c) => c.id === id));
       return h(
         "div",
@@ -410,7 +414,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
         item.status === "pending" && mine
           ? h(
               "button",
-              { class: "btn", onclick: this._action("unclaim", { child_id: mine, chore_id: item.chore_id }) },
+              { class: "btn", onclick: this._action("unclaim", { child_id: mine, chore_id: item.chore_id, ...partOf(item) }) },
               "Cofnij",
             )
           : null,
@@ -420,9 +424,10 @@ class ObowiazkiDomowePanel extends HTMLElement {
     const all = item.children.map((c) => c.id);
     // Dziecko na własnym koncie zgłasza siebie, ewentualnie razem z innymi.
     const self = this._state.linked && children.length === 1 ? children[0].id : null;
-    const picked = new Set([...(this._picked.get(item.chore_id) || [])].filter((id) => all.includes(id)));
+    const pickKey = `${item.chore_id}@${item.part}`;
+    const picked = new Set([...(this._picked.get(pickKey) || [])].filter((id) => all.includes(id)));
     if (self) picked.add(self);
-    this._picked.set(item.chore_id, picked);
+    this._picked.set(pickKey, picked);
 
     const allowed = this._canClaim(item);
     const summary = h("span", { class: "muted", "aria-live": "polite" });
@@ -431,7 +436,11 @@ class ObowiazkiDomowePanel extends HTMLElement {
       {
         class: "btn primary",
         onclick: (event) =>
-          this._action("claim", { child_ids: all.filter((id) => picked.has(id)), chore_id: item.chore_id })(event),
+          this._action("claim", {
+            child_ids: all.filter((id) => picked.has(id)),
+            chore_id: item.chore_id,
+            ...partOf(item),
+          })(event),
       },
       "Zrobione!",
     );
@@ -454,7 +463,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
       {
         class: "btn primary",
         disabled: !allowed,
-        onclick: this._action("claim", { child_ids: all, chore_id: item.chore_id }),
+        onclick: this._action("claim", { child_ids: all, chore_id: item.chore_id, ...partOf(item) }),
       },
       all.length > 2 ? "Zrobione przez wszystkich" : "Zrobione wspólnie",
     );
@@ -537,7 +546,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
   }
 
   _choreRow(child, item) {
-    const ids = { child_id: child.id, chore_id: item.chore_id };
+    const ids = { child_id: child.id, chore_id: item.chore_id, ...partOf(item) };
     const details = [`+${item.points} pkt`];
     if (item.status === "todo") {
       if (!item.available) details.push(this._partHint(item));
@@ -551,7 +560,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
         {
           class: "btn primary",
           disabled: !this._canClaim(item),
-          onclick: this._action("claim", { child_ids: [child.id], chore_id: item.chore_id }),
+          onclick: this._action("claim", { child_ids: [child.id], chore_id: item.chore_id, ...partOf(item) }),
         },
         "Zrobione!",
       );
@@ -607,7 +616,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
         h(
           "div",
           { class: "grow" },
-          h("div", {}, `${this._names((entry.child_ids || [entry.child_id]).map((id) => this._child(id).name))}: ${entry.name}`),
+          h("div", {}, `${this._names((entry.child_ids || [entry.child_id]).map((id) => this._child(id).name))}: ${withPart(entry.name, entry)}`),
           h("div", { class: "muted" }, detail),
         ),
         h(
@@ -659,7 +668,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
     const open = () =>
       item.joint
         ? this._form(
-            `Uznać zadanie „${item.name}”?`,
+            `Uznać zadanie „${withPart(item.name, item)}”?`,
             [
               {
                 key: "child_ids",
@@ -676,7 +685,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
             },
             "Uznaj",
           )
-        : this._confirm(`Uznać zadanie „${item.name}”? ${result}`, "Uznaj", () => send(item.child_ids));
+        : this._confirm(`Uznać zadanie „${withPart(item.name, item)}”? ${result}`, "Uznaj", () => send(item.child_ids));
     return h(
       "div",
       { class: "card item" },
@@ -684,7 +693,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
       h(
         "div",
         { class: "grow" },
-        h("div", {}, `${names}: ${item.name}`),
+        h("div", {}, `${names}: ${withPart(item.name, item)}`),
         h("div", { class: "muted" }, `${this._date(item.period)} · odjęto ${item.deducted} pkt`),
       ),
       h("div", { class: "actions" }, h("button", { class: "btn", onclick: open }, "Jednak zrobione")),
@@ -780,8 +789,8 @@ class ObowiazkiDomowePanel extends HTMLElement {
             `+${c.points} pkt`,
             c.penalty && `−${c.penalty} pkt za niezrobienie`,
             when(c),
-            c.part === "morning" && "rano",
-            c.part === "evening" && "wieczorem",
+            c.parts?.length === 2 && "rano i wieczorem",
+            c.parts?.length === 1 && PART_NAMES[c.parts[0]],
             c.children.map((id) => this._child(id).name).join(", ") || "nikt nie jest przypisany",
             c.children.length > 1 && (c.shared ? "wspólne" : "każde osobno"),
             c.auto_approve && "bez zatwierdzania",
@@ -934,7 +943,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
         "div",
         { class: "grow" },
         h("b", {}, together ? this._names(row.together) : row.child),
-        `: ${row.name}`,
+        `: ${withPart(row.name, row)}`,
         h("div", { class: "muted" }, details.filter(Boolean).join(" · ")),
       ),
       waiting ? null : this._change(row),
@@ -1061,15 +1070,15 @@ class ObowiazkiDomowePanel extends HTMLElement {
         },
         { key: "due_date", label: "Termin (opcjonalnie)", type: "date", show: (v) => v.schedule === "once" },
         {
-          key: "part",
+          key: "parts",
           label: "Pora dnia",
-          type: "select",
+          type: "checks",
           options: [
-            ["any", "Kiedykolwiek w ciągu dnia"],
             ["morning", `Rano, do ${this._state.settings.morning_until}`],
             ["evening", `Wieczorem, od ${this._state.settings.evening_from}`],
           ],
-          hint: "Dziecko zgłosi takie zadanie tylko o tej porze. Godziny zmienisz w Ustawieniach. Mycie zębów rano i wieczorem to dwa osobne zadania.",
+          hint: "Bez zaznaczenia zadanie jest raz dziennie, o dowolnej porze. Zaznacz oba, żeby było dwa razy dziennie, np. mycie zębów. Każda pora jest zgłaszana, punktowana i rozliczana osobno. Godziny zmienisz w Ustawieniach.",
+          show: (v) => v.schedule !== "once",
         },
         {
           key: "separate",
@@ -1096,7 +1105,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
         schedule: "daily",
         weekdays: [],
         due_date: null,
-        part: "any",
+        parts: [],
         auto_approve: false,
         deduct_unapproved: false,
         ...chore,
@@ -1104,7 +1113,8 @@ class ObowiazkiDomowePanel extends HTMLElement {
       },
       ({ separate, ...v }) => {
         if (!v.children.length) throw new Error("Wybierz przynajmniej jedno dziecko.");
-        return this._saveItem("chores", chore, { ...v, shared: !separate && v.children.length > 1 });
+        const parts = v.schedule === "once" ? [] : v.parts;
+        return this._saveItem("chores", chore, { ...v, parts, shared: !separate && v.children.length > 1 });
       },
     );
   }

@@ -32,7 +32,8 @@
       "fields": {
         "child": { "name": "Dzieci", "description": "Imiona wpisane w panelu. Kilka imion oznacza, że dzieci robiły zadanie razem i każde dostaje 75% punktów." },
         "chore": { "name": "Zadanie", "description": "Nazwa zadania wpisana w panelu." },
-        "approve": { "name": "Od razu zatwierdź", "description": "Przyznaje punkty bez decyzji rodzica." }
+        "approve": { "name": "Od razu zatwierdź", "description": "Przyznaje punkty bez decyzji rodzica." },
+        "part": { "name": "Pora dnia", "description": "Dla zadań rano i wieczorem. Bez wyboru: pora, która teraz trwa." }
       }
     },
     "pay_money": {
@@ -51,5 +52,8 @@
         "minutes": { "name": "Minuty", "description": "Liczba wykorzystanych minut." }
       }
     }
+  },
+  "selector": {
+    "part": { "options": { "morning": "Rano", "evening": "Wieczorem" } }
   }
 }

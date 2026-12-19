@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, SIGNAL_UPDATE
-from .manager import LOG_LIMIT, SCHEMAS, ChoresError, ChoresManager
+from .manager import LOG_LIMIT, PARTS, SCHEMAS, ChoresError, ChoresManager
 
 type Handler = Callable[[ChoresManager, dict[str, Any]], Any]
 
@@ -75,18 +75,20 @@ def async_register_websocket(hass: HomeAssistant) -> None:
             # Panel z wersji 0.1.0, który został otwarty w trakcie aktualizacji.
             vol.Optional("child_id"): str,
             vol.Required("chore_id"): str,
+            vol.Optional("part"): vol.In(PARTS),
         },
         lambda m, x: m.claim(
             x.get("child_ids") or [x.get("child_id")],
             x["chore_id"],
             anytime=x["is_admin"],
+            part=x.get("part"),
         ),
         admin=False,
     )
     command(
         "unclaim",
-        chore,
-        lambda m, x: m.unclaim(x["child_id"], x["chore_id"]),
+        {**chore, vol.Optional("part"): vol.In(PARTS)},
+        lambda m, x: m.unclaim(x["child_id"], x["chore_id"], x.get("part")),
         admin=False,
     )
     command(

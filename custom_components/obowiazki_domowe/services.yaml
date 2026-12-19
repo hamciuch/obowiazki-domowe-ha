@@ -30,6 +30,13 @@ complete_chore:
       default: false
       selector:
         boolean:
+    part:
+      selector:
+        select:
+          options:
+            - morning
+            - evening
+          translation_key: part
 pay_money:
   fields:
     child: *child

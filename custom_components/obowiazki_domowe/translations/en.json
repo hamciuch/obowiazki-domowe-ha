@@ -32,7 +32,8 @@
       "fields": {
         "child": { "name": "Children", "description": "Names as entered in the panel. Several names mean the children did the chore together and each gets 75% of the points." },
         "chore": { "name": "Chore", "description": "The chore's name as entered in the panel." },
-        "approve": { "name": "Approve right away", "description": "Awards the points without a parent's review." }
+        "approve": { "name": "Approve right away", "description": "Awards the points without a parent's review." },
+        "part": { "name": "Part of day", "description": "For chores done in the morning and evening. Empty: the current part of day." }
       }
     },
     "pay_money": {
@@ -51,5 +52,8 @@
         "minutes": { "name": "Minutes", "description": "The number of minutes used." }
       }
     }
+  },
+  "selector": {
+    "part": { "options": { "morning": "Morning", "evening": "Evening" } }
   }
 }

@@ -194,7 +194,7 @@ async def test_websocket_part_of_day(
     hass, manager, kids, add_chore, hass_ws_client, hass_read_only_access_token
 ):
     """Po 12:00 dziecko nie zgłosi zadania porannego, a rodzic tak."""
-    morning = add_chore(part="morning")
+    morning = add_chore(parts=["morning"])
     child = await hass_ws_client(hass, hass_read_only_access_token)
     await child.send_json_auto_id(
         {"type": f"{DOMAIN}/claim", "child_ids": [kids[0]], "chore_id": morning}

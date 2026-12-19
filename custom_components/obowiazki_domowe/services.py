@@ -9,7 +9,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
 
 from .const import DOMAIN
-from .manager import ChoresError, ChoresManager
+from .manager import PARTS, ChoresError, ChoresManager
 
 
 @callback
@@ -44,7 +44,11 @@ def async_register_services(hass: HomeAssistant) -> None:
         chore_id = manager.find("chores", call.data["chore"])
         with manager.acting(name):
             manager.claim(
-                child_ids, chore_id, approve=call.data["approve"], anytime=True
+                child_ids,
+                chore_id,
+                approve=call.data["approve"],
+                anytime=True,
+                part=call.data.get("part"),
             )
 
     async def pay_money(call: ServiceCall) -> None:
@@ -76,6 +80,7 @@ def async_register_services(hass: HomeAssistant) -> None:
                 vol.Required("child"): vol.All(cv.ensure_list, [cv.string]),
                 vol.Required("chore"): cv.string,
                 vol.Optional("approve", default=False): cv.boolean,
+                vol.Optional("part"): vol.In(PARTS),
             },
         ),
         (pay_money, {vol.Required("amount"): vol.Coerce(float)}),
