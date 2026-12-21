@@ -1,5 +1,10 @@
 # Zmiany
 
+## 0.5.1
+
+- Odejmowanie punktów o północy włącza się w zadaniu polem „Odejmuj punkty o północy, jeśli zadanie nie zostanie zrobione”. Bez zaznaczenia o północy nic nie jest odejmowane. Wcześniej za niezrobione zadanie punkty znikały zawsze, gdy kara była większa od zera, a zaznaczenie dotyczyło tylko zgłoszeń niezatwierdzonych.
+- Po aktualizacji odejmowanie zostaje włączone tylko w zadaniach, które miały zaznaczone odejmowanie za niezatwierdzone. W pozostałych zaznacz je, jeśli ma działać.
+
 ## 0.5.0
 
 - Pora dnia w zadaniu: rano, wieczorem albo obie. Zadanie na rano i wieczór, np. mycie zębów, pojawia się dwa razy dziennie, a każda pora jest osobno zgłaszana, punktowana i rozliczana. Zadanie poranne dziecko zgłasza do 12:00, a wieczorne od 17:00; godziny zmienia się w Ustawieniach. Rodzic może zgłosić zadanie o każdej porze. W panelu zadania są podzielone na rano, w ciągu dnia i wieczorem. Dotychczasowe zadania zostają bez pory dnia.

@@ -82,6 +82,8 @@ SCHEMAS: dict[str, vol.Schema] = {
             vol.Required("children"): vol.All([str], vol.Length(min=1)),
             vol.Optional("shared", default=False): bool,
             vol.Optional("auto_approve", default=False): bool,
+            # Bez zaznaczenia o północy nic nie jest odejmowane.
+            vol.Optional("deduct_missed", default=False): bool,
             vol.Optional("deduct_unapproved", default=False): bool,
             vol.Required("schedule"): vol.In(["daily", "weekly", "once"]),
             vol.Optional("weekdays", default=list): [
@@ -145,6 +147,11 @@ def occurrences(chore: dict[str, Any]) -> list[str | None]:
 def is_joint(chore: dict[str, Any]) -> bool:
     """Czy to jedno zadanie dla kilkorga dzieci."""
     return chore["shared"] and len(chore["children"]) > 1
+
+
+def penalty(chore: dict[str, Any]) -> int:
+    """Punkty odejmowane o północy; 0, gdy odejmowanie jest wyłączone."""
+    return chore["penalty"] if chore.get("deduct_missed") else 0
 
 
 def together_points(points: int) -> int:
@@ -235,6 +242,14 @@ class ChoresStore(Store[dict[str, Any]]):
             for chore in old_data["chores"].values():
                 chore.setdefault("parts", [])
             old_data["settings"] = DEFAULT_SETTINGS | old_data["settings"]
+        if old_major_version == 1 and old_minor_version < 5:
+            # Od 0.5.1 odejmowanie o północy włącza się w zadaniu. Zostaje
+            # tylko tam, gdzie zaznaczono odejmowanie za niezatwierdzone.
+            for chore in old_data["chores"].values():
+                chore.setdefault(
+                    "deduct_missed",
+                    bool(chore.get("deduct_unapproved")) and chore["penalty"] > 0,
+                )
         return old_data
 
 
@@ -245,7 +260,7 @@ class ChoresManager:
         """Przygotuj pusty stan."""
         self.hass = hass
         self.version = ""
-        self._store = ChoresStore(hass, 1, DOMAIN, minor_version=4)
+        self._store = ChoresStore(hass, 1, DOMAIN, minor_version=5)
         self._actor = ""
         self.data: dict[str, Any] = {
             "day": None,
@@ -416,7 +431,7 @@ class ChoresManager:
                 if period is None or split_period(period)[0] != day.isoformat():
                     continue
                 claims = self._claims(chore, period)
-                if chore.get("deduct_unapproved"):
+                if penalty(chore) and chore.get("deduct_unapproved"):
                     for rec in claims.values():
                         if rec["status"] == PENDING:
                             self._deduct(chore, rec, "chore_unapproved")
@@ -432,7 +447,7 @@ class ChoresManager:
             self.data["children"][record["child_id"]],
             kind,
             chore["name"],
-            points=-chore["penalty"],
+            points=-penalty(chore),
             chore_id=chore["id"],
             **_when(record["period"]),
         )
@@ -862,7 +877,7 @@ class ChoresManager:
                         "name": chore["name"],
                         "emoji": chore["emoji"],
                         "points": record["points"] if record else chore["points"],
-                        "penalty": chore["penalty"],
+                        "penalty": penalty(chore),
                         "joint": is_joint(chore),
                         "due_date": chore["due_date"] if once else None,
                         "status": status,
@@ -908,7 +923,7 @@ class ChoresManager:
                         "emoji": chore["emoji"],
                         "points": claims[0]["points"] if claims else chore["points"],
                         "together_points": together_points(chore["points"]),
-                        "penalty": chore["penalty"],
+                        "penalty": penalty(chore),
                         "due_date": chore["due_date"] if once else None,
                         "status": status,
                         "part": part or "any",

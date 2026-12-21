@@ -519,6 +519,7 @@ async def test_never_approved_twice(manager, kids, freezer, seed):
                 "children": rnd.sample(children, rnd.randint(1, 3)),
                 "shared": rnd.random() < 0.6,
                 "auto_approve": rnd.random() < 0.2,
+                "deduct_missed": rnd.random() < 0.7,
                 "deduct_unapproved": rnd.random() < 0.4,
                 "schedule": rnd.choice(["daily", "weekly", "once"]),
                 "weekdays": [0, 2, 4],
@@ -708,3 +709,34 @@ async def test_twice_a_day_together(manager, kids, add_chore, freezer):
     assert [i["status"] for i in manager.joint_items(list(kids))] == ["todo", "todo"]
     with pytest.raises(ChoresError, match="nie ma tej pory"):
         manager.claim(list(kids), add_chore(name="Inne"), part="morning")
+
+
+async def test_no_deduction_without_option(manager, kids, add_chore, freezer):
+    """Bez zaznaczenia odejmowania o północy punkty nie znikają."""
+    missed = add_chore(deduct_missed=False)
+    claimed = add_chore(name="Pranie", deduct_missed=False, deduct_unapproved=True)
+    child = manager.data["children"][kids[0]]
+    manager.adjust_points(kids[0], 20, "")
+    manager.claim([kids[0]], claimed)
+    assert [i["penalty"] for i in manager.today_items(kids[0])] == [0, 0]
+    next_day(manager, freezer, 3)
+    assert child["points"] == 20
+    # Niezrobione nadal widać i rodzic może je uznać.
+    assert {i["chore_id"] for i in manager.missed_items()} == {missed}
+    manager.restore([kids[0]], missed, "2026-12-02")
+    assert child["points"] == 30
+
+
+async def test_old_penalties_need_option(hass, hass_storage, manager, kids, add_chore):
+    """Po 0.5.1 odejmuje tylko zadanie z zaznaczonym odejmowaniem."""
+    plain = add_chore()
+    marked = add_chore(name="Pranie", deduct_unapproved=True)
+    await manager.async_save()
+    stored = hass_storage[DOMAIN]
+    stored["minor_version"] = 4
+    for chore in stored["data"]["chores"].values():
+        chore.pop("deduct_missed")
+    loaded = ChoresManager(hass)
+    await loaded.async_load()
+    assert loaded.data["chores"][plain]["deduct_missed"] is False
+    assert loaded.data["chores"][marked]["deduct_missed"] is True

@@ -49,6 +49,7 @@ def add_chore(manager, kids):
             "name": "Zmywarka",
             "points": 10,
             "penalty": 4,
+            "deduct_missed": True,
             "children": [kids[0]],
             "schedule": "daily",
         }

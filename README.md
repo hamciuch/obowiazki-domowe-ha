@@ -34,9 +34,9 @@ Zakładka **Dziennik** pokazuje dzień po dniu, co, kto i kiedy zrobił: godzin�
 ## Zasady
 
 - Dziecko zgłasza wykonanie zadania, a punkty dostaje po zatwierdzeniu przez rodzica. Zatwierdzanie można wyłączyć dla wybranych zadań.
-- O północy za niewykonane zadania odejmowana jest ustawiona liczba punktów. Saldo nie spada poniżej zera, chyba że włączysz to w ustawieniach.
+- Punkty są odejmowane o północy tylko w zadaniu z zaznaczonym **Odejmuj punkty o północy, jeśli zadanie nie zostanie zrobione**. Wtedy za niewykonane zadanie znika ustawiona liczba punktów. Bez zaznaczenia nic nie jest odejmowane. Saldo nie spada poniżej zera, chyba że włączysz to w ustawieniach.
 - Zadanie zgłoszone przed północą czeka na decyzję i nie powoduje kary. Jeśli odrzucisz je po terminie, liczy się jako niewykonane.
-- W zadaniu możesz włączyć **O północy odejmij punkty także za niezatwierdzone**. Wtedy punkty znikają o północy, a po późniejszym zatwierdzeniu wracają i dochodzą punkty za wykonanie.
+- W zadaniu z odejmowaniem możesz też włączyć **Odejmuj też za zgłoszone, ale jeszcze niezatwierdzone**. Wtedy punkty znikają o północy, a po późniejszym zatwierdzeniu wracają i dochodzą punkty za wykonanie.
 - Jeśli dziecko zrobiło zadanie, ale go nie zgłosiło, kliknij **Jednak zrobione** na liście niezrobionych w zakładce **Do zatwierdzenia**. Odjęte punkty wrócą. Masz na to 7 dni.
 - Zadanie przypisane kilkorgu dzieciom pokazuje się raz, w części **Wspólne zadania**. Przy zgłoszeniu wybiera się, kto je zrobił: jedno dziecko albo kilkoro razem. Przycisk **Zrobione wspólnie** od razu zgłasza wszystkie przypisane dzieci.
 - Jedno dziecko dostaje pełne punkty. Gdy dzieci robią zadanie razem, każde dostaje 75% punktów, zaokrąglone do całości (10 pkt to po 8 pkt).

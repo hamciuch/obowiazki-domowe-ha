@@ -787,14 +787,14 @@ class ObowiazkiDomowePanel extends HTMLElement {
           c,
           [
             `+${c.points} pkt`,
-            c.penalty && `−${c.penalty} pkt za niezrobienie`,
+            c.deduct_missed && c.penalty && `−${c.penalty} pkt za niezrobienie`,
             when(c),
             c.parts?.length === 2 && "rano i wieczorem",
             c.parts?.length === 1 && PART_NAMES[c.parts[0]],
             c.children.map((id) => this._child(id).name).join(", ") || "nikt nie jest przypisany",
             c.children.length > 1 && (c.shared ? "wspólne" : "każde osobno"),
             c.auto_approve && "bez zatwierdzania",
-            c.deduct_unapproved && !c.auto_approve && "o północy odejmuje też za niezatwierdzone",
+            c.deduct_missed && c.penalty && c.deduct_unapproved && !c.auto_approve && "o północy odejmuje też za niezatwierdzone",
           ]
             .filter(Boolean)
             .join(" · "),
@@ -1042,13 +1042,19 @@ class ObowiazkiDomowePanel extends HTMLElement {
         { key: "emoji", label: "Emoji", type: "emoji", palette: EMOJI.chores },
         { key: "points", label: "Punkty za wykonanie", type: "number", min: 0, required: true },
         {
+          key: "deduct_missed",
+          label: "Odejmuj punkty o północy, jeśli zadanie nie zostanie zrobione",
+          type: "checkbox",
+          hint: "Bez zaznaczenia o północy nic nie jest odejmowane.",
+          show: (v) => v.schedule !== "once" || v.due_date,
+        },
+        {
           key: "penalty",
-          label: "Punkty odejmowane za niewykonanie",
+          label: "Ile punktów odjąć",
           type: "number",
           min: 0,
           required: true,
-          hint: "Wpisz 0, jeśli nic nie odejmować.",
-          show: (v) => v.schedule !== "once" || v.due_date,
+          show: (v) => v.deduct_missed && (v.schedule !== "once" || v.due_date),
         },
         { key: "children", label: "Dla kogo", type: "checks", options: this._state.children.map((c) => [c.id, c.name]) },
         {
@@ -1090,10 +1096,11 @@ class ObowiazkiDomowePanel extends HTMLElement {
         { key: "auto_approve", label: "Przyznawaj punkty bez zatwierdzania", type: "checkbox" },
         {
           key: "deduct_unapproved",
-          label: "O północy odejmij punkty także za niezatwierdzone",
+          label: "Odejmuj też za zgłoszone, ale jeszcze niezatwierdzone",
           type: "checkbox",
-          hint: "Jeśli zatwierdzisz zadanie później, odjęte punkty wrócą i dojdą punkty za wykonanie. Za zadania niezrobione punkty odejmowane są zawsze.",
-          show: (v) => !v.auto_approve && v.penalty > 0 && (v.schedule !== "once" || v.due_date),
+          hint: "Jeśli zatwierdzisz zadanie później, odjęte punkty wrócą i dojdą punkty za wykonanie.",
+          show: (v) =>
+            v.deduct_missed && !v.auto_approve && v.penalty > 0 && (v.schedule !== "once" || v.due_date),
         },
       ],
       {
@@ -1107,6 +1114,7 @@ class ObowiazkiDomowePanel extends HTMLElement {
         due_date: null,
         parts: [],
         auto_approve: false,
+        deduct_missed: false,
         deduct_unapproved: false,
         ...chore,
         separate: Boolean(chore && chore.children.length > 1 && !chore.shared),
