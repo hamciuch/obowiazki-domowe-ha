@@ -134,6 +134,10 @@ const CSS = `
     font-size: 24px; line-height: 1; cursor: pointer; }
   .palette button:hover { background: var(--secondary-background-color); }
   .palette button[aria-pressed=true] { border-color: var(--primary-color); background: var(--secondary-background-color); }
+  .choice { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+  .choice .btn { padding: 0 8px; }
+  .choice .btn[aria-pressed=true] { border-color: var(--primary-color); box-shadow: inset 0 0 0 1px var(--primary-color); }
+  .choice .btn[aria-pressed=true]::before { content: "✓ "; }
   summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 500; margin-top: 16px; }
   .hint { margin-top: 4px; font-size: 13px; color: var(--secondary-text-color); }
   .error { color: var(--error-color, #db4437); margin-top: 12px; }
@@ -1167,11 +1171,22 @@ class ObowiazkiDomowePanel extends HTMLElement {
     this._form(
       `Punkty: ${child.name}`,
       [
-        { key: "points", label: "Ile dodać", type: "number", required: true, hint: "Liczba ujemna odejmuje punkty." },
+        // Klawiatura liczbowa w telefonie często nie ma minusa, więc znak wybiera się przyciskiem.
+        {
+          key: "sign",
+          label: "Co zrobić",
+          type: "choice",
+          options: [
+            [1, "Dodaj punkty"],
+            [-1, "Odejmij punkty"],
+          ],
+        },
+        { key: "points", label: "Ile punktów", type: "number", min: 1, required: true },
         { key: "reason", label: "Powód", type: "text" },
       ],
-      { points: null, reason: "" },
-      (v) => this._send("adjust_points", { child_id: child.id, ...v }),
+      { sign: 1, points: null, reason: "" },
+      ({ sign, points, reason }) =>
+        this._send("adjust_points", { child_id: child.id, points: sign * points, reason }),
     );
   }
 
@@ -1296,6 +1311,31 @@ class ObowiazkiDomowePanel extends HTMLElement {
         );
         for (const button of buttons)
           button.setAttribute("aria-pressed", String(button.textContent === values[field.key]));
+      } else if (field.type === "choice") {
+        const buttons = field.options.map(([value, label]) =>
+          h(
+            "button",
+            {
+              type: "button",
+              class: "btn",
+              "aria-pressed": String(value === values[field.key]),
+              onclick: () => {
+                set(value);
+                buttons.forEach((button, i) =>
+                  button.setAttribute("aria-pressed", String(field.options[i][0] === value)),
+                );
+              },
+            },
+            label,
+          ),
+        );
+        row = h(
+          "fieldset",
+          {},
+          caption,
+          h("div", { class: "choice", role: "group", "aria-label": field.label }, buttons),
+          hint,
+        );
       } else if (field.type === "select") {
         input = h(
           "select",

@@ -1,5 +1,9 @@
 # Zmiany
 
+## 0.5.2
+
+- Odejmowanie punktów z telefonu: w oknie „± Punkty” wybiera się „Dodaj punkty” albo „Odejmij punkty” i wpisuje samą liczbę. Wcześniej trzeba było wpisać minus, którego klawiatura liczbowa w telefonie często nie ma.
+
 ## 0.5.1
 
 - Odejmowanie punktów o północy włącza się w zadaniu polem „Odejmuj punkty o północy, jeśli zadanie nie zostanie zrobione”. Bez zaznaczenia o północy nic nie jest odejmowane. Wcześniej za niezrobione zadanie punkty znikały zawsze, gdy kara była większa od zera, a zaznaczenie dotyczyło tylko zgłoszeń niezatwierdzonych.
