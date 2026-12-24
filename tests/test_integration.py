@@ -37,12 +37,14 @@ async def test_config_flow(hass):
 
 async def test_sensors_follow_children(hass, entry, manager, kids, add_chore):
     """Sensory powstają, zmieniają się i znikają razem z dzieckiem."""
-    add_chore()
+    add_chore(emoji="🍽️")
     manager.adjust_points(kids[0], 15, "")
     await hass.async_block_till_done()
     assert state(hass, f"{kids[0]}_points").state == "15"
     assert state(hass, f"{kids[0]}_points").attributes["age"] == 9
-    assert state(hass, f"{kids[0]}_chores_left").state == "1"
+    left = state(hass, f"{kids[0]}_chores_left")
+    assert left.state == "1"
+    assert [item["emoji"] for item in left.attributes["chores"]] == ["🍽️"]
     assert state(hass, f"{entry.entry_id}_pending").state == "0"
     manager.delete_item("children", kids[0])
     await hass.async_block_till_done()

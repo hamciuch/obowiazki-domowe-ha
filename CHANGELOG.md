@@ -1,5 +1,9 @@
 # Zmiany
 
+## 0.5.3
+
+- Sensor „zadania do zrobienia” podaje w atrybucie `chores` także emotkę zadania (`emoji`), więc można ją pokazać na własnym ekranie albo w karcie HA. Zadanie bez emotki ma tam pusty tekst.
+
 ## 0.5.2
 
 - Odejmowanie punktów z telefonu: w oknie „± Punkty” wybiera się „Dodaj punkty” albo „Odejmij punkty” i wpisuje samą liczbę. Wcześniej trzeba było wpisać minus, którego klawiatura liczbowa w telefonie często nie ma.

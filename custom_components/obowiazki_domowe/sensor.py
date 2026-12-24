@@ -166,7 +166,7 @@ class ChildSensor(ChoresSensor):
         if self.entity_description.key == "chores_left":
             return {
                 "chores": [
-                    {key: item[key] for key in ("name", "status", "points")}
+                    {key: item[key] for key in ("name", "emoji", "status", "points")}
                     for item in self.manager.today_items(self.child_id)
                 ]
             }
